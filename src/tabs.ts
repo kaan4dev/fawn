@@ -1,0 +1,484 @@
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { invoke, Channel } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type Kind = "shell" | "claude" | "codex";
+
+
+export interface Workspace {
+  id: number;
+  name: string;
+  root: string;
+  /** MRU of this project's tabs, front = last used. */
+  mru: Tab[];
+  /** Folders open in the file tree. */
+  expanded: Set<string>;
+}
+
+export interface Tab {
+  key: number;
+  ptyId: number;
+  ws: Workspace;
+  term: Terminal;
+  fit: FitAddon;
+  el: HTMLDivElement;
+  cwd: string;
+  fg: string;
+  /** What is running right now, detected from the foreground process. */
+  kind: Kind;
+  /** What this tab was opened for (Claude/Codex button); survives the AI exiting. */
+  launched: Kind | null;
+  lastOutput: number;
+  unseen: boolean;
+  previewPath: string | null;
+  /** Name the user gave the tab; null means "derive it". */
+  name: string | null;
+}
+
+interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
+
+interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[] }[] }
+
+const THEME = {
+  background: "#17181b",
+  foreground: "#e7e5e1",
+  cursor: "#e7e5e1",
+  cursorAccent: "#17181b",
+  selectionBackground: "#4a5170",
+  black: "#2b2c31", brightBlack: "#6d6b67",
+  red: "#e8776f", brightRed: "#f2958d",
+  green: "#a9c98a", brightGreen: "#c0daa5",
+  yellow: "#e6c07b", brightYellow: "#f0d39d",
+  blue: "#8aa4e6", brightBlue: "#a9bcf0",
+  magenta: "#c49bd8", brightMagenta: "#d6b6e6",
+  cyan: "#82c5c2", brightCyan: "#a3d6d3",
+  white: "#d3d0ca", brightWhite: "#f4f2ee",
+}
+
+const SHELLS = /^-?(zsh|bash|fish|sh|dash|tcsh|nu)$/;
+const STORE = "fawn.state.v2";
+export type LaunchMode = "new" | "continue" | "pick";
+type Agent = "claude" | "codex";
+
+/** Skip-permission flags, on by default; the choice is remembered per agent. */
+const YOLO_FLAG: Record<Agent, string> = {
+  claude: "--dangerously-skip-permissions",
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+};
+export function yolo(kind: Agent): boolean { return localStorage.getItem(`fawn.yolo.${kind}`) !== "off"; }
+export function setYolo(kind: Agent, on: boolean) { localStorage.setItem(`fawn.yolo.${kind}`, on ? "on" : "off"); }
+
+export function agentCommand(kind: Agent, mode: LaunchMode): string {
+  const base = kind === "claude"
+    ? { new: "claude", continue: "claude --continue", pick: "claude --resume" }[mode]
+    : { new: "codex", continue: "codex resume --last", pick: "codex resume" }[mode];
+  return yolo(kind) ? `${base} ${YOLO_FLAG[kind]}` : base;
+}
+
+export function home(): string { return homeDir; }
+let homeDir = "/";
+
+export function tilde(p: string): string {
+  return p === homeDir ? "~" : p.startsWith(homeDir + "/") ? "~" + p.slice(homeDir.length) : p;
+}
+const ICLOUD = "~/Library/Mobile Documents/com~apple~CloudDocs";
+/** Path for display: ~ for home, "iCloud Drive" instead of its long real location. */
+export function pretty(p: string): string {
+  const t = tilde(p);
+  return t === ICLOUD ? "iCloud Drive" : t.startsWith(ICLOUD + "/") ? "iCloud Drive" + t.slice(ICLOUD.length) : t;
+}
+export function basename(p: string): string { return p === "/" ? "/" : p.split("/").filter(Boolean).pop() ?? p; }
+
+function kindOf(info: PtyInfo): Kind {
+  const path = (info.fg_path ?? "").toLowerCase();
+  const name = (info.fg ?? "").toLowerCase();
+  if (path.includes("/claude/") || path.endsWith("/claude") || name === "claude") return "claude";
+  if (path.includes("codex") || name === "codex") return "codex";
+  return "shell";
+}
+
+export function quotePath(p: string): string {
+  return /^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'";
+}
+
+export class Tabs {
+  tabs: Tab[] = [];
+  workspaces: Workspace[] = [];
+  active: Tab | null = null;
+  activeWs!: Workspace;
+  private nextKey = 1;
+  private nextWs = 1;
+  private cycling: { list: Tab[]; i: number } | null = null;
+  onChange: () => void = () => {};
+  /** Fired when the active tab changes, so the explorer/preview can swap state. */
+  onSwitch: (t: Tab) => void = () => {};
+
+  constructor(private host: HTMLElement) {}
+
+  async init() {
+    homeDir = await invoke<string>("home_dir");
+    await invoke("pty_kill_all"); // a webview reload must not leave orphaned shells behind
+    await listen<number>("pty-exit", (e) => {
+      const t = this.tabs.find((x) => x.ptyId === e.payload);
+      if (t) this.close(t);
+    });
+    new ResizeObserver(() => this.fitSoon()).observe(this.host);
+    setInterval(() => this.poll(), 1000);
+
+    let saved: Saved | null = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE) ?? "null"); } catch { /* ignore */ }
+    if (saved?.ws?.length) {
+      for (const s of saved.ws) {
+        const ws = this.addWorkspace(s.name === "Genel" ? "Home" : s.name, s.root, false);
+        ws.expanded = new Set(s.expanded ?? []);
+        for (const st of s.tabs) {
+          const t = await this.open(st.cwd, st.launched, false, ws, "continue");
+          t.previewPath = st.previewPath ?? null;
+          t.name = st.name ?? null;
+        }
+        // Put the saved "last used" tab of each project back in front of its MRU.
+        const order = this.wsTabs(ws);
+        const last = order[s.active] ?? order[0];
+        if (last) ws.mru = [last, ...order.filter((t) => t !== last)];
+      }
+      this.switchWs(this.workspaces[saved.active] ?? this.workspaces[0]);
+      // The first restored tab was activated before its saved preview was applied.
+      if (this.active) this.onSwitch(this.active);
+    } else {
+      const ws = this.addWorkspace("Home", homeDir, false);
+      await this.open(homeDir, null, true, ws);
+    }
+  }
+
+  // ---------- projects ----------
+
+  addWorkspace(name: string, root: string, switchTo = true): Workspace {
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set() };
+    this.workspaces.push(ws);
+    if (!this.activeWs) this.activeWs = ws;
+    if (switchTo) this.switchWs(ws);
+    return ws;
+  }
+
+  wsTabs(ws: Workspace = this.activeWs): Tab[] { return this.tabs.filter((t) => t.ws === ws); }
+
+  switchWs(ws: Workspace) {
+    this.activeWs = ws;
+    const t = ws.mru[0] ?? this.wsTabs(ws)[0];
+    if (t) this.activate(t);
+    else this.open(ws.root, null, true, ws);
+    this.save();
+  }
+
+  closeWs(ws: Workspace) {
+    for (const t of this.wsTabs(ws)) this.dispose(t);
+    this.workspaces = this.workspaces.filter((w) => w !== ws);
+    if (!this.workspaces.length) this.addWorkspace("Home", homeDir, false);
+    if (this.activeWs === ws || !this.workspaces.includes(this.activeWs)) {
+      this.active = null;
+      this.switchWs(this.workspaces[0]);
+    }
+    this.save();
+    this.onChange();
+  }
+
+  renameWs(ws: Workspace, name: string) { ws.name = name.trim() || ws.name; this.save(); this.onChange(); }
+
+  // ---------- tabs ----------
+
+  async open(cwd?: string, launch: Kind | null = null, focus = true, ws: Workspace = this.activeWs, mode: LaunchMode = "new"): Promise<Tab> {
+    const el = document.createElement("div");
+    el.className = "term";
+    this.host.appendChild(el);
+
+    const term = new Terminal({
+      fontFamily: '"SF Mono", Menlo, Monaco, monospace',
+      fontSize: 13,
+      lineHeight: 1.2,
+      letterSpacing: 0,
+      cursorBlink: true,
+      cursorStyle: "bar",
+      cursorWidth: 2,
+      scrollback: 10000,
+      allowProposedApi: true,
+      macOptionIsMeta: false, // Turkish layout needs ⌥ for @, [, ], {, }, |
+      macOptionClickForcesSelection: true,
+      theme: THEME,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(el);
+    fit.fit();
+
+    const dir = cwd ?? (this.active?.ws === ws ? this.active.cwd : ws.root);
+    const tab: Tab = {
+      key: this.nextKey++, ptyId: -1, ws, term, fit, el,
+      cwd: dir, fg: "", kind: "shell",
+      launched: launch, lastOutput: 0, unseen: false,
+      previewPath: null, name: null,
+    };
+
+    const chan = new Channel<string>();
+    chan.onmessage = (data) => {
+      term.write(data);
+      tab.lastOutput = performance.now();
+      if (tab !== this.active) tab.unseen = true;
+    };
+    tab.ptyId = await invoke<number>("pty_spawn", { cols: term.cols, rows: term.rows, cwd: tab.cwd, onData: chan });
+
+    term.onData((d) => invoke("pty_write", { id: tab.ptyId, data: d }));
+    term.onResize(({ cols, rows }) => invoke("pty_resize", { id: tab.ptyId, cols, rows }));
+    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && isAppShortcut(e)));
+
+    this.tabs.push(tab);
+    ws.mru.push(tab);
+    if (launch && launch !== "shell") {
+      // Typed into the shell (not exec'd) so the tab drops back to a prompt when the AI exits.
+      invoke("pty_write", { id: tab.ptyId, data: agentCommand(launch, mode) + "\r" });
+    }
+    if (focus || !this.active) this.activate(tab);
+    this.save();
+    return tab;
+  }
+
+  activate(tab: Tab, touchMru = true) {
+    const switched = this.active !== tab;
+    this.active?.el.classList.remove("active");
+    this.active = tab;
+    this.activeWs = tab.ws;
+    tab.el.classList.add("active");
+    tab.unseen = false;
+    if (touchMru) tab.ws.mru = [tab, ...tab.ws.mru.filter((t) => t !== tab)];
+    tab.fit.fit();
+    tab.term.focus();
+    if (switched) this.onSwitch(tab);
+    this.onChange();
+  }
+
+  private dispose(tab: Tab) {
+    invoke("pty_kill", { id: tab.ptyId });
+    tab.term.dispose();
+    tab.el.remove();
+    this.tabs = this.tabs.filter((t) => t !== tab);
+    tab.ws.mru = tab.ws.mru.filter((t) => t !== tab);
+  }
+
+  close(tab: Tab) {
+    if (!this.tabs.includes(tab)) return;
+    const ws = tab.ws;
+    this.closed.push({ cwd: tab.cwd, launched: tab.launched, name: tab.name, ws });
+    if (this.closed.length > 20) this.closed.shift();
+    const idx = this.wsTabs(ws).indexOf(tab);
+    this.dispose(tab);
+    if (this.active === tab) {
+      this.active = null;
+      const rest = this.wsTabs(ws);
+      const next = ws.mru[0] ?? rest[Math.min(idx, rest.length - 1)];
+      if (next) this.activate(next); else this.open(ws.root, null, true, ws);
+    }
+    this.save();
+    this.onChange();
+  }
+
+  private closed: { cwd: string; launched: Kind | null; name: string | null; ws: Workspace }[] = [];
+
+  /** ⌘⇧T. AI tabs come back with their last conversation. */
+  async reopen() {
+    let c = this.closed.pop();
+    while (c && !this.workspaces.includes(c.ws)) c = this.closed.pop();
+    if (!c) return;
+    const t = await this.open(c.cwd, c.launched, true, c.ws, "continue");
+    t.name = c.name;
+    this.save();
+    this.onChange();
+  }
+
+  /** Is something other than the shell running (an agent, a server, an editor)? */
+  isBusy(t: Tab): boolean { return !!t.fg && !SHELLS.test(t.fg); }
+
+  closeOthers(keep: Tab) { for (const t of this.wsTabs(keep.ws)) if (t !== keep) this.close(t); }
+
+  async duplicate(t: Tab) {
+    const d = await this.open(t.cwd, null, true, t.ws);
+    d.previewPath = t.previewPath;
+    this.onSwitch(d);
+  }
+
+  renameTab(t: Tab, name: string) { t.name = name.trim() || null; this.save(); this.onChange(); }
+
+  /** Reorder inside a project: put `t` before `target` (or after it). */
+  move(t: Tab, target: Tab, after: boolean) {
+    if (t === target || t.ws !== target.ws) return;
+    this.tabs = this.tabs.filter((x) => x !== t);
+    const i = this.tabs.indexOf(target) + (after ? 1 : 0);
+    this.tabs.splice(i, 0, t);
+    this.save();
+    this.onChange();
+  }
+
+  moveToWs(t: Tab, ws: Workspace) {
+    if (t.ws === ws) return;
+    const from = t.ws;
+    from.mru = from.mru.filter((x) => x !== t);
+    t.ws = ws;
+    ws.mru.unshift(t);
+    this.tabs = [...this.tabs.filter((x) => x !== t), t];
+    if (!this.wsTabs(from).length) this.open(from.root, null, false, from);
+    this.activate(t);
+    this.save();
+  }
+
+  byIndex(n: number) { const t = this.wsTabs()[n]; if (t) this.activate(t); }
+  wsByIndex(n: number) { const w = this.workspaces[n]; if (w) this.switchWs(w); }
+
+  stepWs(d: number) {
+    const n = this.workspaces.length;
+    if (n < 2) return;
+    this.switchWs(this.workspaces[(this.workspaces.indexOf(this.activeWs) + d + n) % n]);
+  }
+
+  moveWs(w: Workspace, target: Workspace, after: boolean) {
+    if (w === target) return;
+    this.workspaces = this.workspaces.filter((x) => x !== w);
+    this.workspaces.splice(this.workspaces.indexOf(target) + (after ? 1 : 0), 0, w);
+    this.save();
+    this.onChange();
+  }
+
+  step(d: number) {
+    const list = this.wsTabs();
+    if (!this.active || list.length < 2) return;
+    const i = list.indexOf(this.active);
+    this.activate(list[(i + d + list.length) % list.length]);
+  }
+
+  /** VS Code style ⌃Tab: walk this project's MRU while ⌃ is held, commit on release. */
+  cycle(back: boolean) {
+    const ws = this.activeWs;
+    if (ws.mru.length < 2) return;
+    if (!this.cycling) this.cycling = { list: [...ws.mru], i: 0 };
+    const c = this.cycling;
+    c.i = (c.i + (back ? -1 : 1) + c.list.length) % c.list.length;
+    this.activate(c.list[c.i], false);
+  }
+  endCycle() {
+    if (!this.cycling) return;
+    this.cycling = null;
+    const a = this.active;
+    if (a) a.ws.mru = [a, ...a.ws.mru.filter((t) => t !== a)];
+  }
+
+  effectiveKind(t: Tab): Kind { return t.kind !== "shell" ? t.kind : t.launched ?? "shell"; }
+
+  /** Jump to this project's most recent `kind` tab (same folder preferred); open one if none. */
+  async goAI(kind: Kind, forceNew = false, ws: Workspace = this.activeWs, mode: LaunchMode = "new") {
+    const cwd = this.active?.ws === ws ? this.active.cwd : ws.root;
+    if (!forceNew) {
+      const cands = ws.mru.filter((t) => this.effectiveKind(t) === kind && t !== this.active);
+      const hit = cands.find((t) => t.cwd === cwd) ?? cands[0];
+      if (hit) return this.activate(hit);
+      if (this.active && this.effectiveKind(this.active) === kind) return;
+    }
+    await this.open(cwd, kind, true, ws, mode);
+  }
+
+  /** State of one agent inside a project, for the marks next to its name. */
+  agentState(ws: Workspace, kind: Kind): { has: boolean; active: boolean; status: "busy" | "ready" | "" } {
+    const list = this.wsTabs(ws).filter((t) => this.effectiveKind(t) === kind);
+    const st = list.map((t) => this.status(t));
+    return {
+      has: list.length > 0,
+      active: !!this.active && list.includes(this.active),
+      status: st.includes("busy") ? "busy" : st.includes("ready") ? "ready" : "",
+    };
+  }
+
+  /** ⌘J: Claude ↔ Codex inside the current project. From a shell → whichever AI was used last. */
+  toggleAI() {
+    const cur = this.active ? this.effectiveKind(this.active) : "shell";
+    let target: Kind;
+    if (cur === "claude") target = "codex";
+    else if (cur === "codex") target = "claude";
+    else target = this.activeWs.mru.map((t) => this.effectiveKind(t)).find((k) => k !== "shell") ?? "claude";
+    this.goAI(target);
+  }
+
+  insert(text: string) {
+    if (!this.active) return;
+    invoke("pty_write", { id: this.active.ptyId, data: text });
+    this.active.term.focus();
+  }
+
+  title(t: Tab): string {
+    if (t.name) return t.name;
+    const k = this.effectiveKind(t);
+    if (k === "claude") return "Claude";
+    if (k === "codex") return "Codex";
+    if (t.fg && !SHELLS.test(t.fg)) return t.fg;
+    return basename(t.cwd);
+  }
+
+  status(t: Tab): "busy" | "ready" | "" {
+    const quiet = performance.now() - t.lastOutput > 1500;
+    if (!quiet && t !== this.active && this.effectiveKind(t) !== "shell") return "busy";
+    if (t.unseen && quiet && t !== this.active) return "ready";
+    return "";
+  }
+
+  /** Strongest status among a project's tabs, for the project list. */
+  wsStatus(ws: Workspace): "busy" | "ready" | "" {
+    const s = this.wsTabs(ws).map((t) => this.status(t));
+    return s.includes("busy") ? "busy" : s.includes("ready") ? "ready" : "";
+  }
+
+  private async poll() {
+    const infos = await invoke<PtyInfo[]>("pty_info");
+    let changed = false;
+    for (const info of infos) {
+      const t = this.tabs.find((x) => x.ptyId === info.id);
+      if (!t) continue;
+      const kind = kindOf(info);
+      const cwd = info.cwd ?? t.cwd;
+      const fg = info.fg ?? "";
+      if (cwd !== t.cwd || (kind !== "shell" && t.launched !== kind)) changed = true;
+      if (kind !== "shell") t.launched = kind; // `claude` typed by hand also makes it a Claude tab
+      t.kind = kind; t.cwd = cwd; t.fg = fg;
+    }
+    if (changed) this.save();
+    this.onChange(); // also refreshes busy/ready dots
+  }
+
+  private fitTimer = 0;
+  private fitSoon() {
+    clearTimeout(this.fitTimer);
+    this.fitTimer = window.setTimeout(() => this.active?.fit.fit(), 40);
+  }
+
+  save() {
+    if (!this.workspaces.length) return;
+    const data: Saved = {
+      active: Math.max(0, this.workspaces.indexOf(this.activeWs)),
+      ws: this.workspaces.map((ws) => {
+        const list = this.wsTabs(ws);
+        return {
+          name: ws.name, root: ws.root,
+          active: Math.max(0, list.indexOf(ws.mru[0])),
+          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name })),
+          expanded: [...ws.expanded],
+        };
+      }),
+    };
+    localStorage.setItem(STORE, JSON.stringify(data));
+  }
+}
+
+/** Shortcuts the app owns; xterm must not swallow them. */
+export function isAppShortcut(e: KeyboardEvent): boolean {
+  if (e.ctrlKey && e.key === "Tab") return true;
+  if (e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) return true; // ⌃1–9: projects
+  if (!e.metaKey) return false;
+  const k = e.key.toLowerCase();
+  return ["t", "w", "j", "p", "b", "k", "[", "]", "{", "}"].includes(k) || /^[1-9]$/.test(e.key);
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fawn</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <div id="app" class="no-preview">
+      <aside id="sidebar">
+        <div id="side-splitter" role="separator" aria-label="Resize sidebar"></div>
+        <div class="titlebar" data-tauri-drag-region></div>
+        <header id="proj-head">
+          <div id="proj-name"></div>
+          <button id="proj-path" title="Show in Finder"></button>
+        </header>
+        <div id="launchers" role="group" aria-label="Open in this project">
+          <button id="btn-claude" class="launch" title="Go to Claude in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="claude"></i><span>Claude</span></button>
+          <button id="btn-codex" class="launch" title="Go to Codex in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="codex"></i><span>Codex</span></button>
+          <button id="btn-term" class="launch icon-only" title="New terminal (⌘T)"><i data-icon="plus"></i></button>
+        </div>
+        <ul id="terms" aria-label="Terminals"></ul>
+        <div id="files-bar">
+          <span>Files</span>
+          <button id="btn-hidden" class="tool" title="Show hidden files"><i data-icon="eye"></i></button>
+          <button id="btn-collapse" class="tool" title="Collapse all folders"><i data-icon="collapse"></i></button>
+        </div>
+        <ul id="files" aria-label="Project files"></ul>
+      </aside>
+
+      <main id="terminals">
+        <div id="tabbar" data-tauri-drag-region>
+          <div id="tabstrip" role="tablist" aria-label="Projects"></div>
+          <button id="btn-newtab" class="tool" title="Add project folder"><i data-icon="plus"></i></button>
+        </div>
+      </main>
+
+      <div id="splitter" role="separator" aria-label="Resize preview"></div>
+
+      <aside id="panel" aria-label="Preview">
+        <div class="titlebar" data-tauri-drag-region></div>
+        <div id="preview-bar" data-tauri-drag-region>
+          <span id="preview-name"></span>
+          <div id="pv-mode" class="seg hidden" role="group" aria-label="Markdown view">
+            <button data-mode="rendered" class="on">Rendered</button>
+            <button data-mode="source">Source</button>
+          </div>
+          <button id="pv-insert" class="tool" title="Type this path into the terminal (⌥-click a file does the same)"><i data-icon="insert"></i></button>
+          <button id="pv-reveal" class="tool" title="Show in Finder"><i data-icon="reveal"></i></button>
+          <button id="pv-open" class="tool" title="Open in default app"><i data-icon="open"></i></button>
+          <button id="pv-close" class="tool" title="Close preview (Esc)"><i data-icon="close"></i></button>
+        </div>
+        <div id="preview-body"></div>
+      </aside>
+    </div>
+
+    <div id="palette" class="hidden" role="dialog" aria-label="Go to tab">
+      <input id="palette-input" placeholder="Go to terminal or project" autocomplete="off" spellcheck="false" />
+      <ul id="palette-list"></ul>
+    </div>
+  </body>
+</html>
