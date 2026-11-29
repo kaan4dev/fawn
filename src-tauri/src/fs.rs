@@ -127,8 +127,14 @@ pub fn write_bytes(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> R
         backup = dest.to_string_lossy().into_owned();
     }
     // Write next to the target and rename, so a failed write never leaves a half file.
-    let tmp = target.with_extension(format!("fawn-tmp-{}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    // A fresh, unpredictable name created exclusively: a planted symlink cannot redirect the write.
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) ^ (std::process::id() as u128) << 64;
+    let tmp = target.with_file_name(format!(".{}.fawn-{:x}.tmp", target.file_name().unwrap_or_default().to_string_lossy(), nonce));
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    }
     std::fs::rename(&tmp, target).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
     Ok(backup)
 }
@@ -186,7 +192,7 @@ mod tests {
 
 #[tauri::command]
 pub fn reveal_in_finder(path: String) -> Result<(), String> {
-    std::process::Command::new("/usr/bin/open").args(["-R", &path]).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new("/usr/bin/open").args(["-R", "--", &path]).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Every file under `root` for ⌘O, honouring .gitignore. Capped so huge trees stay fast.

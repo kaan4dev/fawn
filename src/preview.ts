@@ -6,8 +6,7 @@ import { languages } from "@codemirror/language-data";
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
 import { marked } from "marked";
-import DOMPurify from "dompurify";
-import { humanSize } from "./util";
+import { humanSize, safeHtml, neuterLinks } from "./util";
 import { SHEET, DOC } from "./office";
 import { settings, onSettings } from "./settings";
 
@@ -188,6 +187,7 @@ export class Preview {
     this.view.focus();
   }
   notesFile = "";
+  private blobUrl = "";
 
   async show(path: string, changed = false, keepMode = false, line = 0) {
     const my = ++this.token;
@@ -249,9 +249,16 @@ export class Preview {
       return this.body.appendChild(m);
     }
     if (PDF.test(name)) {
+      // Read the bytes and check they really are a PDF: an HTML file named .pdf would
+      // otherwise run as a page. The blob URL carries the PDF type explicitly.
+      const buf = await invoke<ArrayBuffer>("read_bytes", { path }).catch(() => null);
+      if (my !== this.token) return;
       this.reset();
+      if (!buf || new TextDecoder().decode(buf.slice(0, 5)) !== "%PDF-") return this.msg("This file is not a valid PDF.");
+      if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
+      this.blobUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
       const f = document.createElement("iframe");
-      f.src = src();
+      f.src = this.blobUrl;
       return this.body.appendChild(f);
     }
 
@@ -273,8 +280,9 @@ export class Preview {
       const div = document.createElement("div");
       div.className = "md";
       // Sanitised: the webview can talk to the PTY, so untrusted HTML must never run.
-      div.innerHTML = DOMPurify.sanitize(await marked.parse(data.content));
-      div.querySelectorAll("a").forEach((a) => a.addEventListener("click", (e) => e.preventDefault()));
+      div.innerHTML = await safeHtml(await marked.parse(data.content));
+      if (my !== this.token) return;
+      neuterLinks(div, (url) => invoke("open_url", { url }));
       return this.body.appendChild(div);
     }
 

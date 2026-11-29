@@ -1,17 +1,59 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2a2b30"/>
-      <stop offset="1" stop-color="#18191c"/>
+      <stop offset="0" stop-color="#2b2c31"/>
+      <stop offset="1" stop-color="#17181b"/>
+    </linearGradient>
+    <linearGradient id="coat" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dcaa74"/>
+      <stop offset="1" stop-color="#c48a52"/>
     </linearGradient>
   </defs>
-  <!-- macOS icon grid: 824px body, 100px margin -->
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#ffffff" stroke-opacity="0.09"/>
-  <!-- prompt chevron in fawn tan -->
-  <path d="M300 372 L452 512 L300 652" fill="none" stroke="#d6a06a" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#fff" stroke-opacity="0.09"/>
+
+  <!-- a young deer standing, facing left, head up -->
+  <g fill="#d39c63">
+    <!-- body -->
+    <path d="M400 560 C 400 500, 460 470, 560 470 C 660 470, 720 490, 735 540 C 750 590, 720 630, 650 640 L 450 640 C 410 635, 400 600, 400 560 Z"/>
+    <!-- tail -->
+    <path d="M728 520 C 750 500, 770 500, 772 515 C 770 530, 752 540, 735 545 Z"/>
+    <!-- neck -->
+    <path d="M400 575 C 380 520, 370 460, 380 400 L 440 395 C 445 450, 460 500, 470 520 Z"/>
+    <!-- head -->
+    <path d="M360 388 C 345 348 372 318 412 318 C 450 318 465 350 458 380 C 452 408 430 424 400 428 C 370 432 335 437 312 431 C 295 426 293 408 308 399 C 325 390 345 392 360 388 Z"/>
+    <!-- ears -->
+    <path d="M420 330 C 435 280, 470 255, 505 255 C 500 290, 475 325, 438 342 Z"/>
+    <path d="M392 326 C 385 280, 400 245, 425 232 C 435 265, 425 305, 408 334 Z"/>
+    <!-- legs -->
+    <path d="M452 620 L 470 620 L 462 760 C 461 772, 443 772, 444 760 Z"/>
+    <path d="M500 625 L 520 625 L 516 770 C 515 782, 497 782, 497 770 Z"/>
+    <path d="M640 615 L 662 615 L 672 765 C 673 777, 655 778, 653 766 Z"/>
+    <path d="M690 600 L 712 605 L 728 755 C 730 767, 712 769, 709 757 Z"/>
+  </g>
+  <g fill="#b98150">
+    <path d="M436 330 C 448 296, 470 276, 492 270 C 486 296, 468 318, 444 334 Z"/>
+    <path d="M401 322 C 397 290, 405 265, 421 252 C 426 276, 420 302, 410 326 Z"/>
+  </g>
+  <!-- hooves -->
+  <g fill="#3a2c22">
+    <rect x="443" y="752" width="20" height="14" rx="4"/>
+    <rect x="496" y="762" width="21" height="14" rx="4"/>
+    <rect x="652" y="757" width="21" height="14" rx="4"/>
+    <rect x="708" y="748" width="21" height="14" rx="4"/>
+  </g>
+  <!-- eye and nose -->
+  <circle cx="402" cy="368" r="11" fill="#1c1512"/>
+  <circle cx="305" cy="412" r="9" fill="#1c1512"/>
   <!-- fawn spots -->
-  <circle cx="566" cy="560" r="40" fill="#f2e7d6"/>
-  <circle cx="672" cy="520" r="31" fill="#f2e7d6" fill-opacity="0.85"/>
-  <circle cx="758" cy="560" r="23" fill="#f2e7d6" fill-opacity="0.7"/>
+  <g fill="#f4ead9">
+    <circle cx="520" cy="515" r="13"/>
+    <circle cx="575" cy="500" r="12"/>
+    <circle cx="630" cy="508" r="12"/>
+    <circle cx="680" cy="528" r="11"/>
+    <circle cx="548" cy="555" r="10"/>
+    <circle cx="605" cy="548" r="10"/>
+    <circle cx="657" cy="565" r="9"/>
+    <circle cx="500" cy="560" r="9"/>
+  </g>
 </svg>

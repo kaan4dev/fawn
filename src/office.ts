@@ -5,6 +5,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { parseCsv, toCsv, colName } from "./sheet";
+import { safeHtml, neuterLinks } from "./util";
+
+const openUrl = (url: string) => invoke("open_url", { url });
 
 export const SHEET = /\.(xlsx|xlsm|csv|tsv)$/i;
 export const DOC = /\.docx$/i;
@@ -221,7 +224,10 @@ export async function openDoc(host: HTMLElement, path: string, alive: () => bool
 
   const { renderAsync } = await import("docx-preview");
   if (!alive()) return;
-  await renderAsync(bytes, page, undefined, { inWrapper: true, ignoreLastRenderedPageBreak: true, experimental: true });
+  // altChunks would embed the document's own HTML in a same-origin frame: never render them.
+  await renderAsync(bytes, page, undefined, { inWrapper: true, ignoreLastRenderedPageBreak: true, experimental: true, renderAltChunks: false });
+  page.querySelectorAll("iframe, script, object, embed").forEach((n) => n.remove());
+  neuterLinks(page, openUrl);
 
   editBtn.onclick = async () => {
     const ok = await ask(
@@ -230,10 +236,10 @@ export async function openDoc(host: HTMLElement, path: string, alive: () => bool
     if (!ok || !alive()) return;
     const mammoth = (await import("mammoth")).default;
     const { value } = await mammoth.convertToHtml({ arrayBuffer: bytes.slice(0) });
-    const DOMPurify = (await import("dompurify")).default;
     const editor = el("div", "doc-edit");
     editor.contentEditable = "true";
-    editor.innerHTML = DOMPurify.sanitize(value, { FORBID_TAGS: ["img", "style", "script"], FORBID_ATTR: ["style", "onerror", "onclick"] });
+    editor.innerHTML = await safeHtml(value.replace(/<img\b[^>]*>/gi, ""));
+    neuterLinks(editor, openUrl);
     const fmt = el("div", "doc-format");
     const cmds: [string, string, string?][] = [["B", "bold"], ["I", "italic"], ["U", "underline"], ["H1", "formatBlock", "h1"], ["H2", "formatBlock", "h2"], ["¶", "formatBlock", "p"], ["• List", "insertUnorderedList"], ["1. List", "insertOrderedList"]];
     for (const [label, cmd, arg] of cmds) {

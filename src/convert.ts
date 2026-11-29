@@ -4,6 +4,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { parseCsv, toCsv } from "./sheet";
+import { escapeHtml } from "./util";
 
 const ext = (p: string) => (p.match(/\.([^./]+)$/)?.[1] ?? "").toLowerCase();
 
@@ -13,8 +14,8 @@ const enc = (s: string) => new TextEncoder().encode(s);
 
 async function mdHtml(p: string) {
   const { marked } = await import("marked");
-  const DOMPurify = (await import("dompurify")).default;
-  return DOMPurify.sanitize(await marked.parse(await text(p)));
+  const { safeHtml } = await import("./util");
+  return safeHtml(await marked.parse(await text(p)));
 }
 
 /** Rows of the first sheet of a workbook, as display text. */
@@ -57,7 +58,7 @@ export function fromJson(src: string): string[][] {
 
 /** "from>to" → converter. */
 const OWN: Record<string, Fn> = {
-  "md>html": async (p) => enc(`<!doctype html>\n<meta charset="utf-8">\n<title>${p.split("/").pop()}</title>\n<body style="font:16px/1.6 -apple-system,sans-serif;max-width:46em;margin:3em auto;padding:0 1em">\n${await mdHtml(p)}\n</body>\n`),
+  "md>html": async (p) => enc(`<!doctype html>\n<meta charset="utf-8">\n<title>${escapeHtml(p.split("/").pop() ?? "")}</title>\n<body style="font:16px/1.6 -apple-system,sans-serif;max-width:46em;margin:3em auto;padding:0 1em">\n${await mdHtml(p)}\n</body>\n`),
   "md>docx": async (p) => {
     const div = document.createElement("div");
     div.innerHTML = await mdHtml(p);

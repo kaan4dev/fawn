@@ -31,12 +31,20 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost blob: data:; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; frame-src http://localhost:* http://127.0.0.1:* http://[::1]:* blob:; child-src blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' http://localhost:1420; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost blob: data:; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; frame-src http://localhost:* http://127.0.0.1:* http://[::1]:* blob:; child-src blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "**"
-        ]
+        "scope": {
+          "allow": [
+            "**/*.{png,jpg,jpeg,gif,webp,svg,bmp,ico,heic,avif,tif,tiff,mp4,mov,m4v,webm,mp3,wav,m4a,aac,flac,ogg}",
+            "**/*.{PNG,JPG,JPEG,GIF,WEBP,SVG,HEIC,MOV,MP4}"
+          ],
+          "deny": [
+            "$HOME/Library/**",
+            "$HOME/.ssh/**"
+          ]
+        }
       }
     },
     "macOSPrivateApi": true

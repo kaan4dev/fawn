@@ -11,7 +11,8 @@
 - Project notes (⌘⇧N), saved as you type.
 - Past conversations: resume any earlier Claude or Codex conversation of a project.
 - Faster launch: the preview loads on first use.
-- Security: tighter Content Security Policy, sandboxed web preview, validated paths, URLs, shells and session ids.
+- New icon: a fawn.
+- Security: strict Content Security Policy and a navigation guard; Word files can no longer run embedded HTML; PDFs are checked before showing; Markdown cannot add forms or styles; Fawn's background git checks ignore repository config that runs programs; saving uses an exclusive temporary file; web pages in the preview are sandboxed; URLs, shells and session ids are validated.
 
 ## 0.1.0
 

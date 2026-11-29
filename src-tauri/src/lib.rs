@@ -8,6 +8,15 @@ mod sessions;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
 
+fn allowed_navigation(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" | "about" | "blob" | "data" => true,
+        // The web preview iframe loads local dev servers; dev builds load the UI from Vite.
+        "http" => matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]") | Some("tauri.localhost")),
+        _ => false,
+    }
+}
+
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
@@ -16,6 +25,13 @@ fn quit_app(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // The app window only ever shows Fawn itself. Any attempt to navigate it elsewhere
+        // (a link, a form, a script in previewed content) is refused.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard")
+                .on_navigation(|_, url| allowed_navigation(url))
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

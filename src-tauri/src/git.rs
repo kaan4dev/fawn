@@ -3,8 +3,33 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
+/// Git with a repository's own executable config switched off. Fawn runs git on its own every
+/// few seconds, so a folder from a zip must not be able to run commands through its .git/config.
+fn cmd(dir: &str) -> Command {
+    let mut c = Command::new("/usr/bin/git");
+    c.args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "--no-optional-locks", "-C", dir])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    c
+}
+
+/// Repos whose local config defines programs to run (filters, fsmonitor, textconv) are left alone.
+fn risky(dir: &str) -> bool {
+    let Some(top) = Command::new("/usr/bin/git").args(["--no-optional-locks", "-C", dir, "rev-parse", "--git-dir"]).env("GIT_CONFIG_NOSYSTEM", "1").output().ok()
+        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()) else { return false };
+    let git_dir = if Path::new(&top).is_absolute() { Path::new(&top).to_path_buf() } else { Path::new(dir).join(top) };
+    let conf = std::fs::read_to_string(git_dir.join("config")).unwrap_or_default().to_ascii_lowercase();
+    conf.lines().map(|l| l.trim().replace(' ', "")).any(|l| {
+        l.starts_with("fsmonitor=") || l.starts_with("[filter") || l.starts_with("textconv=") || l.starts_with("sshcommand=")
+            || l.starts_with("external=") || l.starts_with("[diff\"") || l.starts_with("pager=") || l.starts_with("editor=")
+    })
+}
+
 fn git(dir: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("/usr/bin/git").arg("-C").arg(dir).args(args).output().ok()?;
+    if risky(dir) {
+        return None;
+    }
+    let out = cmd(dir).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -69,11 +94,14 @@ pub async fn git_diff(path: String) -> Result<String, String> {
         let p = Path::new(&path);
         let dir = p.parent().ok_or("no parent")?.to_string_lossy().into_owned();
         let name = p.file_name().ok_or("no name")?.to_string_lossy().into_owned();
+        if risky(&dir) {
+            return Err("This repository's git config runs programs, so Fawn does not run git in it.".to_string());
+        }
         let tracked = git(&dir, &["ls-files", "--error-unmatch", "--", &name]).is_some();
         let out = if tracked {
-            Command::new("/usr/bin/git").args(["-C", &dir, "diff", "--no-color", "HEAD", "--", &name]).output()
+            cmd(&dir).args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", &name]).output()
         } else {
-            Command::new("/usr/bin/git").args(["-C", &dir, "diff", "--no-color", "--no-index", "--", "/dev/null", &name]).output()
+            cmd(&dir).args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &name]).output()
         }
         .map_err(|e| e.to_string())?;
         // `diff --no-index` exits 1 when files differ, so the exit code is not an error signal here.
@@ -104,7 +132,26 @@ fn web_url(remote: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::web_url;
+    use super::{risky, web_url};
+
+    #[test]
+    fn refuses_repos_whose_config_runs_programs() {
+        let dir = std::env::temp_dir().join(format!("fawn-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        assert!(std::process::Command::new("/usr/bin/git").args(["init", "-q", d]).status().unwrap().success());
+        assert!(!risky(d), "a fresh repo is fine");
+        let conf = dir.join(".git/config");
+        let base = std::fs::read_to_string(&conf).unwrap();
+        std::fs::write(&conf, format!("{base}[remote \"origin\"]\n\turl = https://example.com/external-lib.git\n")).unwrap();
+        assert!(!risky(d), "a remote that merely mentions 'external' is fine");
+        std::fs::write(&conf, format!("{base}[core]\n\tfsmonitor = touch /tmp/pwned\n")).unwrap();
+        assert!(risky(d), "fsmonitor runs a program");
+        std::fs::write(&conf, format!("{base}[filter \"x\"]\n\tclean = sh -c id\n")).unwrap();
+        assert!(risky(d), "filters run programs");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn remote_to_web() {
