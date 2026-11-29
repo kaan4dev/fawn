@@ -25,6 +25,10 @@ portable-pty = "0.9"
 libproc = "0.15.0"
 dirs = "7.0.0"
 tauri-plugin-dialog = "2.8.4"
+ignore = "0.4.35"
+tauri-plugin-notification = "2.8.1"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

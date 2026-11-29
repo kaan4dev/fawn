@@ -4,6 +4,7 @@ import { icon } from "./icons";
 
 interface Entry { name: string; path: string; dir: boolean; size: number }
 interface Row { e: Entry; depth: number }
+const GIT_MARK: Record<string, string> = { modified: "M", added: "A", untracked: "U", deleted: "D", renamed: "R", dir: "•" };
 
 /**
  * The project's file tree. Folders expand in place; the expanded set belongs to
@@ -15,6 +16,10 @@ export class FileTree {
   selected: string | null = null;
   expanded: Set<string> = new Set();
   private kids = new Map<string, Entry[]>();
+  /** Git state per absolute path, plus the folders that contain changes. */
+  git = new Map<string, string>();
+  private gitDirs = new Set<string>();
+  private gitSig = "";
   private rows: Row[] = [];
   private lastSig = "";
 
@@ -51,6 +56,19 @@ export class FileTree {
     if (r.e.dir) return void this.toggle(r.e.path);
     this.select(r.e.path);
     this.onFile(r.e.path);
+  }
+
+  setGit(files: Record<string, string>) {
+    const sig = Object.entries(files).sort().join("|");
+    if (sig === this.gitSig) return;
+    this.gitSig = sig;
+    this.git = new Map(Object.entries(files));
+    this.gitDirs = new Set();
+    for (const p of this.git.keys()) {
+      let d = p.slice(0, p.lastIndexOf("/"));
+      while (d.length > 1 && !this.gitDirs.has(d)) { this.gitDirs.add(d); d = d.slice(0, d.lastIndexOf("/")); }
+    }
+    this.render(true);
   }
 
   select(path: string | null) { this.selected = path; this.render(true); }
@@ -121,8 +139,14 @@ export class FileTree {
       li.className = (e.dir ? "dir" : "file") + (open ? " open" : "") + (e.path === this.selected ? " sel" : "");
       li.style.setProperty("--depth", String(depth));
       li.title = e.dir ? e.name : `${e.name}, ${humanSize(e.size)}\nDouble-click to open, ⌥-click to type the path`;
-      li.innerHTML = `<span class="chev">${e.dir ? icon("chevron", 10) : ""}</span>${icon(e.dir ? "folder" : "file", 14)}<span class="fname"></span>`;
+      li.innerHTML = `<span class="chev">${e.dir ? icon("chevron", 10) : ""}</span>${icon(e.dir ? "folder" : "file", 14)}<span class="fname"></span><span class="git"></span>`;
       li.querySelector(".fname")!.textContent = e.name;
+      const g = e.dir ? (this.gitDirs.has(e.path) ? "dir" : "") : this.git.get(e.path) ?? "";
+      if (g) {
+        li.dataset.git = g;
+        li.querySelector(".git")!.textContent = GIT_MARK[g] ?? "";
+        if (!e.dir) li.title += `\n${g[0].toUpperCase() + g.slice(1)} since the last commit`;
+      }
       return li;
     }));
   }

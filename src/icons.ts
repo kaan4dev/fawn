@@ -12,6 +12,8 @@ const P: Record<string, string> = {
   chevron: '<path d="M6 3.5L10.5 8 6 12.5"/>',
   collapse: '<path d="M4.5 6l3.5-3 3.5 3M4.5 10l3.5 3 3.5-3"/>',
   sidebar: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/>',
+  play: '<path d="M5 3.5l7 4.5-7 4.5z"/>',
+  repo: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-2 3-5.5 4"/>',
   close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   plus: '<path d="M8 3.5v9M3.5 8h9"/>',
   claude: '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',

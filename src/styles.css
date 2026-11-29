@@ -230,3 +230,63 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 
 #preview-body > .cm-editor { flex: 1; min-height: 0; }
 #preview-body iframe { flex: 1; height: auto; }
+
+/* ---------- split view ---------- */
+#terminals.split .term.left { right: calc(50% + 6px); }
+#terminals.split .term.right { left: calc(50% + 10px); }
+#terminals.split::after {
+  content: ""; position: absolute; top: 48px; bottom: 12px; left: 50%; width: 1px; background: var(--hair);
+}
+#terminals.split .term { opacity: 0.6; transition: opacity .15s; }
+#terminals.split .term.focused { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #terminals.split .term { transition: none; } }
+
+/* ---------- project header extras ---------- */
+#proj-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 2px; }
+#proj-sub #proj-path { margin-top: 0; flex: 0 1 auto; min-width: 0; }
+#proj-branch { flex: none; font-size: 11px; color: var(--muted); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#proj-branch:empty { display: none; }
+
+/* ---------- saved commands ---------- */
+#commands { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 10px; }
+.cmd {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  height: 22px; padding: 0 8px; border-radius: 6px;
+  font: 11px/1 var(--mono); color: var(--muted);
+  background: rgba(255, 255, 255, 0.035); box-shadow: inset 0 0 0 1px var(--hair);
+}
+.cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd:hover { color: var(--text); background: var(--select); }
+.cmd .ic { flex: none; color: var(--faint); }
+.cmd.add { font-family: var(--sans); color: var(--faint); box-shadow: none; background: none; padding: 0 6px; }
+.cmd.add:hover { color: var(--muted); background: var(--select); }
+.cmd.add span:empty { display: none; }
+
+/* ---------- git markers in the tree ---------- */
+#files .git { flex: none; width: 12px; text-align: center; font-size: 10px; font-weight: 600; }
+#files li[data-git="modified"] .fname, #files li[data-git="modified"] .git { color: #e3c27f; }
+#files li[data-git="added"] .fname, #files li[data-git="added"] .git,
+#files li[data-git="untracked"] .fname, #files li[data-git="untracked"] .git { color: #a9c98a; }
+#files li[data-git="deleted"] .fname, #files li[data-git="deleted"] .git { color: #e08b84; }
+#files li[data-git="renamed"] .git { color: #86c3bf; }
+#files li[data-git="dir"] .git { color: #e3c27f; opacity: 0.7; }
+
+/* ---------- palette modes ---------- */
+#palette textarea {
+  display: none; width: 100%; resize: none; border: 0; outline: none; background: transparent;
+  color: var(--text); font: 400 15px/1.5 var(--sans); padding: 16px 18px 8px; max-height: 260px;
+}
+#palette[data-mode="text"] input { display: none; }
+#palette[data-mode="text"] textarea { display: block; }
+#palette #palette-hint { display: none; padding: 8px 18px 12px; font-size: 11px; color: var(--faint); }
+#palette[data-mode="text"] #palette-hint, #palette[data-mode="line"] #palette-hint { display: block; }
+#palette[data-mode="line"] input { border-bottom: 0; }
+#palette[data-mode="text"] ul, #palette[data-mode="line"] ul { display: none; }
+
+/* ---------- repository link, right end of the bar ---------- */
+#tabbar .bar-gap { flex: 1; align-self: stretch; }
+.repo {
+  flex: none; height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px;
+  border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 500;
+}
+.repo:hover { background: var(--select); color: var(--text); }

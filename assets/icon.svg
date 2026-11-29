@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2b30"/>
+      <stop offset="1" stop-color="#18191c"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: 824px body, 100px margin -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#ffffff" stroke-opacity="0.09"/>
+  <!-- prompt chevron in fawn tan -->
+  <path d="M300 372 L452 512 L300 652" fill="none" stroke="#d6a06a" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- fawn spots -->
+  <circle cx="566" cy="560" r="40" fill="#f2e7d6"/>
+  <circle cx="672" cy="520" r="31" fill="#f2e7d6" fill-opacity="0.85"/>
+  <circle cx="758" cy="560" r="23" fill="#f2e7d6" fill-opacity="0.7"/>
+</svg>

@@ -14,6 +14,10 @@ export interface Workspace {
   mru: Tab[];
   /** Folders open in the file tree. */
   expanded: Set<string>;
+  /** Two terminals shown side by side (⌘D), left then right. */
+  pair: [Tab, Tab] | null;
+  /** Commands saved for this project, run with one click. */
+  commands: string[];
 }
 
 export interface Tab {
@@ -31,6 +35,8 @@ export interface Tab {
   launched: Kind | null;
   lastOutput: number;
   unseen: boolean;
+  /** When the current burst of output started; used to tell "an agent finished". */
+  burstStart: number;
   previewPath: string | null;
   /** Name the user gave the tab; null means "derive it". */
   name: string | null;
@@ -39,7 +45,7 @@ export interface Tab {
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
 
 interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null }
-interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[] }[] }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[] }[] }
 
 const THEME = {
   background: "#17181b",
@@ -114,6 +120,8 @@ export class Tabs {
   onChange: () => void = () => {};
   /** Fired when the active tab changes, so the explorer/preview can swap state. */
   onSwitch: (t: Tab) => void = () => {};
+  /** An agent produced output for a while and then went quiet: it is done or waiting. */
+  onFinished: (t: Tab) => void = () => {};
 
   constructor(private host: HTMLElement) {}
 
@@ -133,6 +141,7 @@ export class Tabs {
       for (const s of saved.ws) {
         const ws = this.addWorkspace(s.name === "Genel" ? "Home" : s.name, s.root, false);
         ws.expanded = new Set(s.expanded ?? []);
+        ws.commands = s.commands ?? [];
         for (const st of s.tabs) {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
           t.previewPath = st.previewPath ?? null;
@@ -155,7 +164,7 @@ export class Tabs {
   // ---------- projects ----------
 
   addWorkspace(name: string, root: string, switchTo = true): Workspace {
-    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set() };
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [] };
     this.workspaces.push(ws);
     if (!this.activeWs) this.activeWs = ws;
     if (switchTo) this.switchWs(ws);
@@ -216,14 +225,16 @@ export class Tabs {
     const tab: Tab = {
       key: this.nextKey++, ptyId: -1, ws, term, fit, el,
       cwd: dir, fg: "", kind: "shell",
-      launched: launch, lastOutput: 0, unseen: false,
+      launched: launch, lastOutput: 0, unseen: false, burstStart: 0,
       previewPath: null, name: null,
     };
 
     const chan = new Channel<string>();
     chan.onmessage = (data) => {
       term.write(data);
-      tab.lastOutput = performance.now();
+      const now = performance.now();
+      if (now - tab.lastOutput > 1500) tab.burstStart = now;
+      tab.lastOutput = now;
       if (tab !== this.active) tab.unseen = true;
     };
     tab.ptyId = await invoke<number>("pty_spawn", { cols: term.cols, rows: term.rows, cwd: tab.cwd, onData: chan });
@@ -231,6 +242,7 @@ export class Tabs {
     term.onData((d) => invoke("pty_write", { id: tab.ptyId, data: d }));
     term.onResize(({ cols, rows }) => invoke("pty_resize", { id: tab.ptyId, cols, rows }));
     term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && isAppShortcut(e)));
+    el.addEventListener("mousedown", () => { if (this.active !== tab) this.activate(tab); });
 
     this.tabs.push(tab);
     ws.mru.push(tab);
@@ -245,15 +257,114 @@ export class Tabs {
 
   activate(tab: Tab, touchMru = true) {
     const switched = this.active !== tab;
-    this.active?.el.classList.remove("active");
     this.active = tab;
     this.activeWs = tab.ws;
-    tab.el.classList.add("active");
     tab.unseen = false;
     if (touchMru) tab.ws.mru = [tab, ...tab.ws.mru.filter((t) => t !== tab)];
-    tab.fit.fit();
+    this.layout();
     tab.term.focus();
     if (switched) this.onSwitch(tab);
+    this.onChange();
+  }
+
+  /** Which terminals are on screen: the active one, or the split pair it belongs to. */
+  visible(): Tab[] {
+    const a = this.active;
+    if (!a) return [];
+    const p = a.ws.pair;
+    return p && p.includes(a) ? p : [a];
+  }
+
+  layout() {
+    const shown = this.visible();
+    for (const t of this.tabs) {
+      const i = shown.indexOf(t);
+      t.el.classList.toggle("active", i >= 0);
+      t.el.classList.toggle("left", shown.length === 2 && i === 0);
+      t.el.classList.toggle("right", shown.length === 2 && i === 1);
+      t.el.classList.toggle("focused", shown.length === 2 && t === this.active);
+    }
+    this.host.classList.toggle("split", shown.length === 2);
+    for (const t of shown) t.fit.fit();
+  }
+
+  /** ⌘D: show the active terminal next to its counterpart (Claude next to Codex, else the last used). */
+  async split() {
+    const a = this.active;
+    if (!a) return;
+    const ws = a.ws;
+    if (ws.pair?.includes(a)) return;
+    const k = this.effectiveKind(a);
+    const other: Kind | null = k === "claude" ? "codex" : k === "codex" ? "claude" : null;
+    let partner = other ? ws.mru.find((t) => t !== a && this.effectiveKind(t) === other) : undefined;
+    partner ??= ws.mru.find((t) => t !== a);
+    partner ??= await this.open(a.cwd, null, false, ws);
+    ws.pair = [a, partner];
+    this.activate(a);
+  }
+
+  unsplit() {
+    const a = this.active;
+    if (!a?.ws.pair) return;
+    a.ws.pair = null;
+    this.layout();
+    a.term.focus();
+  }
+
+  /** Type a prompt into an agent as a paste, then press Enter. */
+  private sendPrompt(t: Tab, text: string) {
+    invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + text + "\x1b[201~" });
+    setTimeout(() => invoke("pty_write", { id: t.ptyId, data: "\r" }), 120);
+  }
+
+  /** Wait until a freshly started agent is up and has drawn its screen. */
+  private async ready(t: Tab, kind: Kind) {
+    const until = performance.now() + 25000;
+    while (performance.now() < until && this.tabs.includes(t)) {
+      if (t.kind === kind && performance.now() - t.lastOutput > 1200) return true;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return false;
+  }
+
+  /** ⌘⇧Enter: the same prompt to Claude and Codex of this project, shown side by side. */
+  async askBoth(text: string) {
+    const ws = this.activeWs;
+    const pick = async (kind: Kind) => {
+      const t = ws.mru.find((x) => this.effectiveKind(x) === kind);
+      if (t && t.kind === kind) return t;
+      const fresh = t ?? await this.open(this.active?.cwd ?? ws.root, kind, false, ws);
+      if (t) invoke("pty_write", { id: t.ptyId, data: agentCommand(kind as Agent, "continue") + "\r" });
+      await this.ready(fresh, kind);
+      return fresh;
+    };
+    const [c, x] = await Promise.all([pick("claude"), pick("codex")]);
+    ws.pair = [c, x];
+    this.activate(c);
+    this.sendPrompt(c, text);
+    this.sendPrompt(x, text);
+  }
+
+  /** Run a saved command in a new terminal named after it. */
+  async run(cmd: string, ws: Workspace = this.activeWs) {
+    const t = await this.open(ws.root, null, true, ws);
+    t.name = cmd.length > 28 ? cmd.slice(0, 27) + "…" : cmd;
+    invoke("pty_write", { id: t.ptyId, data: cmd + "\r" });
+    this.save();
+    this.onChange();
+  }
+
+  saveCommand(cmd: string, ws: Workspace = this.activeWs) {
+    cmd = cmd.trim();
+    if (!cmd || ws.commands.includes(cmd)) return;
+    ws.commands.push(cmd);
+    this.save();
+    this.onChange();
+  }
+
+  removeCommand(cmd: string, ws: Workspace = this.activeWs) {
+    ws.commands = ws.commands.filter((c) => c !== cmd);
+    this.save();
     this.onChange();
   }
 
@@ -263,6 +374,7 @@ export class Tabs {
     tab.el.remove();
     this.tabs = this.tabs.filter((t) => t !== tab);
     tab.ws.mru = tab.ws.mru.filter((t) => t !== tab);
+    if (tab.ws.pair?.includes(tab)) tab.ws.pair = null;
   }
 
   close(tab: Tab) {
@@ -321,6 +433,7 @@ export class Tabs {
   moveToWs(t: Tab, ws: Workspace) {
     if (t.ws === ws) return;
     const from = t.ws;
+    if (from.pair?.includes(t)) from.pair = null;
     from.mru = from.mru.filter((x) => x !== t);
     t.ws = ws;
     ws.mru.unshift(t);
@@ -446,6 +559,16 @@ export class Tabs {
       if (kind !== "shell") t.launched = kind; // `claude` typed by hand also makes it a Claude tab
       t.kind = kind; t.cwd = cwd; t.fg = fg;
     }
+    // An agent that talked for a while (>4 s) and has now been quiet for 3 s is done or waiting for you.
+    const now = performance.now();
+    for (const t of this.tabs) {
+      if (!t.burstStart || this.effectiveKind(t) === "shell") continue;
+      const quiet = now - t.lastOutput;
+      if (quiet > 3000) {
+        if (t.lastOutput - t.burstStart > 4000) this.onFinished(t);
+        t.burstStart = 0;
+      }
+    }
     if (changed) this.save();
     this.onChange(); // also refreshes busy/ready dots
   }
@@ -453,7 +576,7 @@ export class Tabs {
   private fitTimer = 0;
   private fitSoon() {
     clearTimeout(this.fitTimer);
-    this.fitTimer = window.setTimeout(() => this.active?.fit.fit(), 40);
+    this.fitTimer = window.setTimeout(() => this.visible().forEach((t) => t.fit.fit()), 40);
   }
 
   save() {
@@ -467,6 +590,7 @@ export class Tabs {
           active: Math.max(0, list.indexOf(ws.mru[0])),
           tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name })),
           expanded: [...ws.expanded],
+          commands: ws.commands,
         };
       }),
     };
@@ -480,5 +604,6 @@ export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) return true; // ⌃1–9: projects
   if (!e.metaKey) return false;
   const k = e.key.toLowerCase();
-  return ["t", "w", "j", "p", "b", "k", "[", "]", "{", "}"].includes(k) || /^[1-9]$/.test(e.key);
+  if (e.key === "Enter" && e.shiftKey) return true; // ⌘⇧Enter: ask both agents
+  return ["t", "w", "j", "p", "b", "k", "d", "o", "[", "]", "{", "}"].includes(k) || /^Digit[1-9]$/.test(e.code);
 }

@@ -80,15 +80,18 @@ export class Preview {
   path: string | null = null;
   private view: EditorView | null = null;
   private token = 0;
-  private mdRaw = false;
+  /** "source" shows Markdown as text, "changes" shows the git diff. */
+  private mode: "default" | "source" | "changes" = "default";
+  private changed = false;
+  get isChanged() { return this.changed; }
 
   constructor(private body: HTMLElement, private nameEl: HTMLElement, private modeSeg: HTMLElement,
               private actionBtns: HTMLElement[]) {
     modeSeg.addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>("button[data-mode]");
-      if (!b) return;
-      this.mdRaw = b.dataset.mode === "source";
-      if (this.path) this.show(this.path);
+      if (!b || !this.path) return;
+      this.mode = b.dataset.mode as typeof this.mode;
+      this.show(this.path, this.changed, true);
     });
   }
 
@@ -116,17 +119,37 @@ export class Preview {
     this.body.appendChild(d);
   }
 
-  async show(path: string) {
+  async show(path: string, changed = false, keepMode = false) {
     const my = ++this.token;
     const name = path.split("/").pop() ?? path;
+    if (!keepMode && path !== this.path) this.mode = "default";
+    this.changed = changed;
+    if (this.mode === "changes" && !changed) this.mode = "default";
     this.path = path;
     this.nameEl.textContent = name;
     this.nameEl.title = path;
     this.nameEl.classList.remove("none");
     this.actionBtns.forEach((b) => b.classList.remove("hidden"));
-    this.modeSeg.classList.toggle("hidden", !MD.test(name));
-    this.modeSeg.querySelectorAll<HTMLElement>("button").forEach((b) =>
-      b.classList.toggle("on", (b.dataset.mode === "source") === this.mdRaw));
+    // Segments: File (or Rendered/Source for Markdown) and Changes when git sees an edit.
+    const segs: [string, string][] = MD.test(name) ? [["default", "Rendered"], ["source", "Source"]] : [["default", "File"]];
+    if (changed) segs.push(["changes", "Changes"]);
+    this.modeSeg.replaceChildren(...segs.map(([m, label]) => {
+      const b = document.createElement("button");
+      b.dataset.mode = m;
+      b.textContent = label;
+      b.classList.toggle("on", m === this.mode);
+      return b;
+    }));
+    this.modeSeg.classList.toggle("hidden", segs.length < 2);
+
+    if (this.mode === "changes") {
+      let diff = "";
+      try { diff = await invoke<string>("git_diff", { path }); } catch (e) { diff = ""; }
+      if (my !== this.token) return;
+      this.reset();
+      if (!diff.trim()) return this.msg("No changes since the last commit.");
+      return this.code(diff, "x.diff", my);
+    }
 
     const src = () => convertFileSrc(path);
     if (IMAGE.test(name)) {
@@ -163,7 +186,7 @@ export class Preview {
       this.body.appendChild(n);
     }
 
-    if (MD.test(name) && !this.mdRaw) {
+    if (MD.test(name) && this.mode !== "source") {
       const div = document.createElement("div");
       div.className = "md";
       // Sanitised: the webview can talk to the PTY, so untrusted HTML must never run.
@@ -172,13 +195,17 @@ export class Preview {
       return this.body.appendChild(div);
     }
 
+    return this.code(data.content, name, my);
+  }
+
+  private async code(text: string, name: string, my: number) {
     const desc = LanguageDescription.matchFilename(languages, name);
     const lang = desc ? await desc.load().catch(() => null) : null;
     if (my !== this.token) return;
     this.view = new EditorView({
       parent: this.body,
       state: EditorState.create({
-        doc: data.content,
+        doc: text,
         extensions: [
           lineNumbers(), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
           search({ top: true }), keymap.of(searchKeymap),

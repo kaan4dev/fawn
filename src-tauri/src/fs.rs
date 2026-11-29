@@ -74,3 +74,28 @@ pub fn open_external(path: String) -> Result<(), String> {
 pub fn reveal_in_finder(path: String) -> Result<(), String> {
     std::process::Command::new("/usr/bin/open").args(["-R", &path]).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+
+/// Every file under `root` for ⌘O, honouring .gitignore. Capped so huge trees stay fast.
+#[tauri::command]
+pub async fn list_files(root: String) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let walker = ignore::WalkBuilder::new(&root)
+            .hidden(true)
+            .git_ignore(true)
+            .require_git(false)
+            .filter_entry(|e| !matches!(e.file_name().to_str(), Some("node_modules" | ".git" | "target" | "dist" | "build" | ".venv" | "__pycache__")))
+            .build();
+        for entry in walker.flatten() {
+            if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                out.push(entry.path().to_string_lossy().into_owned());
+                if out.len() >= 30_000 {
+                    break;
+                }
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_default()
+}
