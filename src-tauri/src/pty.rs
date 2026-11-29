@@ -40,13 +40,26 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
     cwd: Option<String>,
+    shell: Option<String>,
     on_data: Channel<String>,
 ) -> Result<u32, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(err)?;
 
-    let mut cmd = CommandBuilder::new_default_prog();
+    // A custom shell must be one the system lists as a login shell.
+    let mut cmd = match shell.filter(|s| !s.is_empty()) {
+        Some(sh) => {
+            let allowed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+            if !allowed.lines().any(|l| l.trim() == sh) {
+                return Err(format!("{sh} is not listed in /etc/shells."));
+            }
+            let mut c = CommandBuilder::new(&sh);
+            c.arg("-l");
+            c
+        }
+        None => CommandBuilder::new_default_prog(),
+    };
     let dir = cwd
         .filter(|d| std::path::Path::new(d).is_dir())
         .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()));
@@ -151,7 +164,7 @@ pub fn pty_info(state: State<'_, Ptys>) -> Vec<PtyInfo> {
     map.iter()
         .map(|(id, s)| {
             let shell = s.child.process_id().map(|p| p as i32);
-            let fg = s.master.process_group_leader().map(|p| p as i32);
+            let fg = s.master.process_group_leader();
             // Prefer the foreground process's cwd (e.g. `claude` started elsewhere), fall back to the shell.
             let cwd = fg.and_then(proc_cwd).or_else(|| shell.and_then(proc_cwd));
             let pid = fg.or(shell);

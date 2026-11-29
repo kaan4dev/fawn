@@ -64,10 +64,124 @@ pub fn read_text(path: String) -> Result<FileContent, String> {
     Ok(FileContent::Text { content: String::from_utf8_lossy(&buf).into_owned(), truncated: size > MAX_TEXT })
 }
 
-/// Open with the default macOS app (Finder double-click behaviour).
+/// Open a file or folder with its default macOS app (Finder double-click behaviour).
+/// Only existing local paths: URLs and app bundles' URL schemes go through `open_url`.
 #[tauri::command]
 pub fn open_external(path: String) -> Result<(), String> {
-    std::process::Command::new("/usr/bin/open").arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let p = Path::new(&path);
+    if !p.is_absolute() || !p.exists() {
+        return Err("Not an existing file.".into());
+    }
+    std::process::Command::new("/usr/bin/open").arg("--").arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Open a web address in the default browser. Only http and https, nothing that can launch apps.
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) || url.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("Only web addresses can be opened.".into());
+    }
+    std::process::Command::new("/usr/bin/open").arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Which of these paths exist; used to underline file paths printed in the terminal.
+#[tauri::command]
+pub fn paths_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().take(64).map(|p| Path::new(p).is_file()).collect()
+}
+
+const MAX_BYTES: u64 = 100 * 1024 * 1024;
+
+/// Raw file bytes for the spreadsheet and document editors.
+#[tauri::command]
+pub fn read_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    if size > MAX_BYTES {
+        return Err("The file is larger than 100 MB.".into());
+    }
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// Save bytes from an editor. The original is copied to Fawn's backups folder first.
+#[tauri::command]
+pub fn write_bytes(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    use tauri::Manager;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected file contents.".into());
+    };
+    let raw = request.headers().get("x-path").and_then(|v| v.to_str().ok()).ok_or("Missing path.")?;
+    let path = percent_decode(raw).ok_or("Bad path.")?;
+    let target = Path::new(&path);
+    if !target.is_absolute() || target.is_dir() || !target.parent().is_some_and(|d| d.is_dir()) {
+        return Err("Can only save into an existing folder.".into());
+    }
+    let mut backup = String::new();
+    if target.exists() {
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("backups");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let dest = dir.join(format!("{stamp}-{name}"));
+        std::fs::copy(target, &dest).map_err(|e| format!("Could not back up the original: {e}"))?;
+        backup = dest.to_string_lossy().into_owned();
+    }
+    // Write next to the target and rename, so a failed write never leaves a half file.
+    let tmp = target.with_extension(format!("fawn-tmp-{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, target).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    Ok(backup)
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn note_file(app: &tauri::AppHandle, root: &str) -> Result<std::path::PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+    use tauri::Manager;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut h);
+    let base: String = Path::new(root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("notes");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("{base}-{:016x}.md", h.finish())))
+}
+
+/// Notes for a project live in Fawn's data folder, never inside the project.
+#[tauri::command]
+pub fn read_note(app: tauri::AppHandle, root: String) -> Result<(String, String), String> {
+    let f = note_file(&app, &root)?;
+    let text = std::fs::read_to_string(&f).unwrap_or_default();
+    Ok((f.to_string_lossy().into_owned(), text))
+}
+
+#[tauri::command]
+pub fn write_note(app: tauri::AppHandle, root: String, text: String) -> Result<(), String> {
+    std::fs::write(note_file(&app, &root)?, text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn decodes_paths() {
+        assert_eq!(super::percent_decode("/Users/a%20b/%C3%A7.xlsx").as_deref(), Some("/Users/a b/ç.xlsx"));
+        assert_eq!(super::percent_decode("%zz"), None);
+    }
 }
 
 #[tauri::command]

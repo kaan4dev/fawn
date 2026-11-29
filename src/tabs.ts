@@ -1,5 +1,9 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { settings, onSettings } from "./settings";
+import { smartJoin, Row } from "./copy";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -26,6 +30,9 @@ export interface Tab {
   ws: Workspace;
   term: Terminal;
   fit: FitAddon;
+  search: SearchAddon;
+  /** Last local web address this terminal printed (a dev server), for the web preview. */
+  url: string | null;
   el: HTMLDivElement;
   cwd: string;
   fg: string;
@@ -64,8 +71,27 @@ const THEME = {
 }
 
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|tcsh|nu)$/;
+const LOCAL_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{2,5})?(?:\/[^\s"'<>\x1b]*)?/g;
+/** A path-looking token, optionally followed by :line[:col]. */
+const FILE_PATH = /(?<![\w/~.-])((?:~|\.{1,2})?\/?[\w@+-][\w@.+\/-]*\.[A-Za-z0-9]{1,10}|(?:~|\.{1,2})?\/[\w@.+\/-]+)(?::(\d+))?(?::\d+)?/g;
+
+/** Selected text with the smart-copy fixes applied. */
+function smartSelection(term: Terminal): string {
+  const pos = term.getSelectionPosition();
+  if (!pos) return term.getSelection();
+  const buf = term.buffer.active;
+  const rows: Row[] = [];
+  for (let y = pos.start.y; y <= pos.end.y; y++) {
+    const line = buf.getLine(y);
+    if (!line) continue;
+    const from = y === pos.start.y ? pos.start.x : 0;
+    const to = y === pos.end.y ? pos.end.x : term.cols;
+    rows.push({ text: line.translateToString(false, from, to), wrapped: y > pos.start.y && line.isWrapped, full: line.translateToString(true).length });
+  }
+  return smartJoin(rows, term.cols);
+}
 const STORE = "fawn.state.v2";
-export type LaunchMode = "new" | "continue" | "pick";
+export type LaunchMode = "new" | "continue" | "pick" | { session: string };
 type Agent = "claude" | "codex";
 
 /** Skip-permission flags, on by default; the choice is remembered per agent. */
@@ -77,9 +103,12 @@ export function yolo(kind: Agent): boolean { return localStorage.getItem(`fawn.y
 export function setYolo(kind: Agent, on: boolean) { localStorage.setItem(`fawn.yolo.${kind}`, on ? "on" : "off"); }
 
 export function agentCommand(kind: Agent, mode: LaunchMode): string {
-  const base = kind === "claude"
-    ? { new: "claude", continue: "claude --continue", pick: "claude --resume" }[mode]
-    : { new: "codex", continue: "codex resume --last", pick: "codex resume" }[mode];
+  // Session ids reach a shell, so they are checked against the id alphabet first.
+  const base = typeof mode === "object"
+    ? (/^[A-Za-z0-9_-]{1,80}$/.test(mode.session) ? (kind === "claude" ? `claude --resume ${mode.session}` : `codex resume ${mode.session}`) : kind)
+    : kind === "claude"
+      ? { new: "claude", continue: "claude --continue", pick: "claude --resume" }[mode]
+      : { new: "codex", continue: "codex resume --last", pick: "codex resume" }[mode];
   return yolo(kind) ? `${base} ${YOLO_FLAG[kind]}` : base;
 }
 
@@ -123,7 +152,9 @@ export class Tabs {
   /** An agent produced output for a while and then went quiet: it is done or waiting. */
   onFinished: (t: Tab) => void = () => {};
 
-  constructor(private host: HTMLElement) {}
+  constructor(private host: HTMLElement) {
+    onSettings(() => this.applySettings());
+  }
 
   async init() {
     homeDir = await invoke<string>("home_dir");
@@ -204,26 +235,29 @@ export class Tabs {
 
     const term = new Terminal({
       fontFamily: '"SF Mono", Menlo, Monaco, monospace',
-      fontSize: 13,
+      fontSize: settings.fontSize,
       lineHeight: 1.2,
       letterSpacing: 0,
-      cursorBlink: true,
-      cursorStyle: "bar",
+      cursorBlink: settings.cursorBlink,
+      cursorStyle: settings.cursorStyle,
       cursorWidth: 2,
-      scrollback: 10000,
+      scrollback: settings.scrollback,
       allowProposedApi: true,
       macOptionIsMeta: false, // Turkish layout needs ⌥ for @, [, ], {, }, |
       macOptionClickForcesSelection: true,
       theme: THEME,
     });
     const fit = new FitAddon();
+    const search = new SearchAddon();
     term.loadAddon(fit);
+    term.loadAddon(search);
+    search.onDidChangeResults(({ resultIndex, resultCount }) => this.onSearchResults(tab, resultIndex, resultCount));
     term.open(el);
     fit.fit();
 
     const dir = cwd ?? (this.active?.ws === ws ? this.active.cwd : ws.root);
     const tab: Tab = {
-      key: this.nextKey++, ptyId: -1, ws, term, fit, el,
+      key: this.nextKey++, ptyId: -1, ws, term, fit, search, url: null, el,
       cwd: dir, fg: "", kind: "shell",
       launched: launch, lastOutput: 0, unseen: false, burstStart: 0,
       previewPath: null, name: null,
@@ -236,13 +270,16 @@ export class Tabs {
       if (now - tab.lastOutput > 1500) tab.burstStart = now;
       tab.lastOutput = now;
       if (tab !== this.active) tab.unseen = true;
+      const m = data.match(LOCAL_URL);
+      if (m) { const u = m[m.length - 1].replace(/[).,;]+$/, "").replace("0.0.0.0", "localhost"); if (u !== tab.url) { tab.url = u; this.onChange(); } }
     };
-    tab.ptyId = await invoke<number>("pty_spawn", { cols: term.cols, rows: term.rows, cwd: tab.cwd, onData: chan });
+    tab.ptyId = await invoke<number>("pty_spawn", { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, onData: chan });
 
     term.onData((d) => invoke("pty_write", { id: tab.ptyId, data: d }));
     term.onResize(({ cols, rows }) => invoke("pty_resize", { id: tab.ptyId, cols, rows }));
     term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && isAppShortcut(e)));
     el.addEventListener("mousedown", () => { if (this.active !== tab) this.activate(tab); });
+    this.wireTerminal(tab);
 
     this.tabs.push(tab);
     ws.mru.push(tab);
@@ -265,6 +302,61 @@ export class Tabs {
     tab.term.focus();
     if (switched) this.onSwitch(tab);
     this.onChange();
+  }
+
+  /** Links, file paths, smart copy: everything that makes terminal text actionable. */
+  private wireTerminal(tab: Tab) {
+    const { term, el } = tab;
+    // URLs: ⌘-click. Local dev servers open in the preview, everything else in the browser.
+    term.loadAddon(new WebLinksAddon((e, uri) => { if (e.metaKey) this.onLink(uri, e.altKey); }));
+    // File paths like src/app.ts:42 — ⌘-click previews the file at that line.
+    term.registerLinkProvider({
+      provideLinks: async (y, done) => {
+        const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+        const found: { text: string; x: number; path: string; line: number }[] = [];
+        for (const m of line.matchAll(FILE_PATH)) {
+          const raw = m[1];
+          if (/^https?:/.test(raw) || !/[./]/.test(raw)) continue;
+          const abs = raw.startsWith("/") ? raw : raw.startsWith("~/") ? homeDir + raw.slice(1) : `${tab.cwd}/${raw.replace(/^\.\//, "")}`;
+          found.push({ text: m[0], x: m.index!, path: abs, line: Number(m[2] ?? 0) });
+        }
+        if (!found.length) return done(undefined);
+        const exists = await invoke<boolean[]>("paths_exist", { paths: found.map((f) => f.path) });
+        done(found.filter((_, i) => exists[i]).map((f) => ({
+          text: f.text,
+          range: { start: { x: f.x + 1, y }, end: { x: f.x + f.text.length, y } },
+          decorations: { pointerCursor: true, underline: true },
+          activate: (e: MouseEvent) => { if (e.metaKey) this.onFileLink(f.path, f.line); },
+        })));
+      },
+    });
+    // Copy: rebuild hard-wrapped lines and drop the UI's margin (see copy.ts).
+    el.addEventListener("copy", (e) => {
+      if (!term.hasSelection()) return;
+      const text = settings.smartCopy && !this.rawCopy ? smartSelection(term) : term.getSelection();
+      this.rawCopy = false;
+      e.clipboardData?.setData("text/plain", text);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+    term.onSelectionChange(() => {
+      if (settings.copyOnSelect && term.hasSelection()) navigator.clipboard.writeText(settings.smartCopy ? smartSelection(term) : term.getSelection());
+    });
+  }
+  /** Set by ⌘⇧C: copy exactly what is on screen once. */
+  rawCopy = false;
+  onLink: (url: string, external: boolean) => void = () => {};
+  onSearchResults: (t: Tab, index: number, count: number) => void = () => {};
+  onFileLink: (path: string, line: number) => void = () => {};
+
+  applySettings() {
+    for (const t of this.tabs) {
+      t.term.options.fontSize = settings.fontSize;
+      t.term.options.cursorStyle = settings.cursorStyle;
+      t.term.options.cursorBlink = settings.cursorBlink;
+      t.term.options.scrollback = settings.scrollback;
+    }
+    this.layout();
   }
 
   /** Which terminals are on screen: the active one, or the split pair it belongs to. */
@@ -600,6 +692,10 @@ export class Tabs {
 
 /** Shortcuts the app owns; xterm must not swallow them. */
 export function isAppShortcut(e: KeyboardEvent): boolean {
+  if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
+  if (e.metaKey && e.shiftKey && ["c", "n"].includes(e.key.toLowerCase())) return true; // raw copy, notes
+  // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
+  if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");
   if (e.ctrlKey && e.key === "Tab") return true;
   if (e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) return true; // ⌃1–9: projects
   if (!e.metaKey) return false;

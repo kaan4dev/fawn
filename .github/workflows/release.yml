@@ -30,6 +30,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Types and tests
+        run: npx tsc --noEmit && npx vitest run
+
       - name: Check the tag matches the app version
         if: startsWith(github.ref, 'refs/tags/')
         run: |

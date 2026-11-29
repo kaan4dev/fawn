@@ -14,6 +14,8 @@ const P: Record<string, string> = {
   sidebar: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/>',
   play: '<path d="M5 3.5l7 4.5-7 4.5z"/>',
   repo: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-2 3-5.5 4"/>',
+  history: '<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9"/><path d="M2.5 2.5v2.5H5"/><path d="M8 5v3l2 1.5"/>',
+  notes: '<path d="M3.5 1.5h9v13h-9z"/><path d="M6 5h4M6 8h4M6 11h2.5"/>',
   close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   plus: '<path d="M8 3.5v9M3.5 8h9"/>',
   claude: '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',

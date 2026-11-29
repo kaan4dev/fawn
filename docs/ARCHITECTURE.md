@@ -1,0 +1,75 @@
+# Architecture
+
+Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the terminals and touches the system, and a WebKit view (macOS's own, no bundled browser) that draws everything. The UI is plain TypeScript and CSS, with no framework.
+
+```
+┌──────────────────────── WebKit view (src/) ────────────────────────┐
+│ main.ts  wires everything: sidebar, project tabs, shortcuts, menus │
+│ tabs.ts  projects + terminals model, xterm.js, split, agents       │
+│ explorer.ts  file tree        preview.ts  code/Markdown/media/web  │
+│ office.ts  Excel/Word         convert.ts  Convert To               │
+│ palette.ts  ⌘P ⌘O ⌘⇧Enter     settings.ts  preferences             │
+└───────────────┬────────────────────────────────────────────────────┘
+                │ invoke() commands, Channel for terminal output
+┌───────────────┴──────────── Rust (src-tauri/src/) ─────────────────┐
+│ pty.rs  shells via portable-pty, cwd and foreground process        │
+│ fs.rs   list/read/write files, notes, open, file search            │
+│ git.rs  status, diff, remote web URL                               │
+│ servers.rs  listening ports (lsof)   sessions.rs  past AI chats    │
+│ convert.rs  sips / textutil          lib.rs  menu, plugins         │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+## Frontend modules
+
+| File | Responsibility |
+|---|---|
+| `main.ts` | Entry point. Renders the project tabs and the sidebar, connects buttons, menus and keyboard shortcuts, notifications, quitting and updates. |
+| `tabs.ts` | The model. `Workspace` (a project) and `Tab` (a terminal). Creates xterm.js terminals, streams PTY output, detects Claude/Codex, split view, MRU switching, "agent finished" detection, persistence. |
+| `explorer.ts` | The file tree: lazy folder loading, expand state per project, git markers. |
+| `preview.ts` | The right panel: code (CodeMirror, read-only), Markdown, images, PDF, media, git diffs, web pages, notes. Loaded on first use. |
+| `office.ts` | Spreadsheet grid editor and Word view/edit. ExcelJS, docx-preview, Mammoth and docx are imported only when such a file opens. |
+| `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
+| `palette.ts` | The floating box for ⌘P, ⌘O, ⌘⇧Enter and saving commands, plus fuzzy matching. |
+| `copy.ts` | Smart copy: rejoins lines that terminal UIs hard-wrap and removes their margin. Pure and unit tested. |
+| `sheet.ts` | CSV parsing and writing, column names. Pure and unit tested. |
+| `settings.ts` | Preferences with defaults, clamping and change listeners. |
+| `icons.ts` | The 16px stroke icon set. |
+
+## Rust commands
+
+All commands are registered in `lib.rs`. Long-running ones (`git_status`, `list_files`, `agent_sessions`, `listening_servers`, `convert_native`) run on a blocking thread so the UI never waits.
+
+Terminal output goes through a Tauri `Channel<String>`. The reader thread decodes UTF-8 incrementally so multi-byte characters split across reads are not mangled.
+
+## Where state lives
+
+| What | Where |
+|---|---|
+| Projects, terminals, open folders, saved commands | `localStorage` key `fawn.state.v2` |
+| Preferences | `localStorage` key `fawn.settings.v1` |
+| Skip-permission choice per agent | `localStorage` keys `fawn.yolo.claude`, `fawn.yolo.codex` |
+| Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` |
+| Backups made before saving an edited file | `~/Library/Application Support/dev.kaan4.fawn/backups/` |
+
+On launch, terminals reopen in their last folders. Claude and Codex terminals continue their last conversation.
+
+## Agent detection
+
+A terminal counts as Claude or Codex when its foreground process's executable path contains `claude` or `codex` (Claude's process name is its version number, so the name alone is not enough). A terminal opened from the Claude or Codex button keeps that identity after the agent exits.
+
+"Finished" means: output for more than 4 seconds, then 3 seconds of silence.
+
+## Security notes
+
+The webview can write into terminals, which means any script running in it can run commands. So:
+
+- Markdown and Word HTML go through DOMPurify. Nothing else is inserted as HTML without escaping.
+- Web pages in the preview run in a sandboxed iframe without `allow-same-origin`.
+- `open_url` accepts only http(s); `open_external` only existing local paths.
+- Session ids and custom shells are validated before they reach a shell.
+- Saving writes to a temporary file and renames it, after backing up the original.
+
+## Releases and updates
+
+`.github/workflows/release.yml` builds on a version tag, signs the updater archive with the key in the `TAURI_SIGNING_PRIVATE_KEY` secret and publishes the release with `latest.json`. The app checks `releases/latest/download/latest.json` and verifies the signature with the public key in `tauri.conf.json` before installing.

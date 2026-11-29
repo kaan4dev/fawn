@@ -7,6 +7,9 @@ import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/sea
 import { tags as t } from "@lezer/highlight";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { humanSize } from "./util";
+import { SHEET, DOC } from "./office";
+import { settings, onSettings } from "./settings";
 
 /**
  * Syntax colours drawn from the terminal's own ANSI palette, toned for long reading:
@@ -42,9 +45,15 @@ const highlight = HighlightStyle.define([
   { tag: [t.deleted], color: C.rose },
 ]);
 
+const NOTES_THEME = EditorView.theme({
+  ".cm-content": { padding: "16px 0 40px", caretColor: "#e3e0db", fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", fontSize: "13px", lineHeight: "1.6" },
+  ".cm-line": { padding: "0 20px" },
+  ".cm-cursor": { borderLeftColor: "#e3e0db" },
+});
+
 const PANEL_THEME = EditorView.theme({
-  "&": { color: C.text, backgroundColor: "transparent", fontSize: "12px", height: "100%" },
-  ".cm-scroller": { fontFamily: '"SF Mono", ui-monospace, Menlo, monospace', lineHeight: "1.65", letterSpacing: "-0.01em" },
+  "&": { color: C.text, backgroundColor: "transparent", height: "100%" },
+  ".cm-scroller": { fontFamily: '"SF Mono", ui-monospace, Menlo, monospace', lineHeight: "1.65", letterSpacing: "-0.01em", fontSize: "var(--preview-font, 12px)" },
   ".cm-content": { padding: "12px 0 32px", caretColor: "transparent" },
   ".cm-line": { padding: "0 20px 0 6px" },
   ".cm-gutters": { backgroundColor: "transparent", color: "#4f4e4b", border: "none", paddingLeft: "10px" },
@@ -68,13 +77,6 @@ const AUDIO = /\.(mp3|wav|m4a|aac|flac|ogg)$/i;
 const PDF = /\.pdf$/i;
 const MD = /\.(md|markdown|mdx)$/i;
 
-export function humanSize(n: number): string {
-  if (n < 1024) return n + " B";
-  const u = ["KB", "MB", "GB"];
-  let i = -1;
-  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
-  return n.toFixed(n < 10 ? 1 : 0) + " " + u[i];
-}
 
 export class Preview {
   path: string | null = null;
@@ -87,6 +89,9 @@ export class Preview {
 
   constructor(private body: HTMLElement, private nameEl: HTMLElement, private modeSeg: HTMLElement,
               private actionBtns: HTMLElement[]) {
+    const applyFont = () => document.documentElement.style.setProperty("--preview-font", settings.previewFontSize + "px");
+    applyFont();
+    onSettings(applyFont);
     modeSeg.addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>("button[data-mode]");
       if (!b || !this.path) return;
@@ -119,7 +124,72 @@ export class Preview {
     this.body.appendChild(d);
   }
 
-  async show(path: string, changed = false, keepMode = false) {
+  /** Bar title + action buttons for a file, a web page or the notes. */
+  private head(title: string, tip: string, actions: boolean) {
+    this.nameEl.textContent = title;
+    this.nameEl.title = tip;
+    this.nameEl.classList.remove("none");
+    this.actionBtns.forEach((b) => b.classList.toggle("hidden", !actions));
+    this.modeSeg.classList.add("hidden");
+  }
+
+  /** A local dev server (or any page) inside the panel. */
+  showUrl(url: string) {
+    ++this.token;
+    this.path = url;
+    this.reset();
+    this.head(url.replace(/^https?:\/\//, ""), url, false);
+    const bar = document.createElement("div");
+    bar.className = "web-bar";
+    bar.innerHTML = `<button data-a="reload" title="Reload">Reload</button><button data-a="open" title="Open in your browser">Open in Browser</button>`;
+    const frame = document.createElement("iframe");
+    frame.className = "web";
+    // No same-origin: the page can run its scripts but can never reach Fawn itself.
+    frame.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-modals allow-downloads");
+    frame.src = url;
+    bar.onclick = (e) => {
+      const a = (e.target as HTMLElement).dataset.a;
+      if (a === "reload") frame.src = url;
+      if (a === "open") invoke("open_url", { url });
+    };
+    this.body.append(bar, frame);
+  }
+
+  /** The project's notes, editable, saved as you type. */
+  async showNotes(root: string, name: string) {
+    const my = ++this.token;
+    const [file, text] = await invoke<[string, string]>("read_note", { root });
+    if (my !== this.token) return;
+    this.path = "notes:" + root;
+    this.reset();
+    this.head(`Notes for ${name}`, `${file}\nSaved automatically. Only on this Mac, never inside the project.`, false);
+    this.notesFile = file;
+    const { markdown } = await import("@codemirror/lang-markdown");
+    if (my !== this.token) return;
+    let timer = 0;
+    this.view = new EditorView({
+      parent: this.body,
+      state: EditorState.create({
+        doc: text || "",
+        extensions: [
+          highlightSpecialChars(), drawSelection(), EditorView.lineWrapping, PANEL_THEME, NOTES_THEME,
+          syntaxHighlighting(highlight), markdown(), search({ top: true }), keymap.of(searchKeymap),
+          EditorView.updateListener.of((u) => {
+            if (!u.docChanged) return;
+            clearTimeout(timer);
+            const doc = u.state.doc.toString();
+            timer = window.setTimeout(() => invoke("write_note", { root, text: doc }), 400);
+          }),
+          EditorView.contentAttributes.of({ "aria-label": "Project notes", spellcheck: "true" }),
+        ],
+      }),
+    });
+    if (!text) this.view.dispatch({ changes: { from: 0, insert: "" } });
+    this.view.focus();
+  }
+  notesFile = "";
+
+  async show(path: string, changed = false, keepMode = false, line = 0) {
     const my = ++this.token;
     const name = path.split("/").pop() ?? path;
     if (!keepMode && path !== this.path) this.mode = "default";
@@ -149,6 +219,19 @@ export class Preview {
       this.reset();
       if (!diff.trim()) return this.msg("No changes since the last commit.");
       return this.code(diff, "x.diff", my);
+    }
+
+    if (SHEET.test(name) || DOC.test(name)) {
+      this.reset();
+      const office = await import("./office");
+      if (my !== this.token) return;
+      const alive = () => my === this.token;
+      const host = document.createElement("div");
+      host.className = "office";
+      this.body.appendChild(host);
+      try { await (SHEET.test(name) ? office.openSheet : office.openDoc)(host, path, alive); }
+      catch (e) { if (alive()) { this.reset(); this.msg(`This file could not be opened: ${e}`); } }
+      return;
     }
 
     const src = () => convertFileSrc(path);
@@ -195,10 +278,10 @@ export class Preview {
       return this.body.appendChild(div);
     }
 
-    return this.code(data.content, name, my);
+    return this.code(data.content, name, my, line);
   }
 
-  private async code(text: string, name: string, my: number) {
+  private async code(text: string, name: string, my: number, line = 0) {
     const desc = LanguageDescription.matchFilename(languages, name);
     const lang = desc ? await desc.load().catch(() => null) : null;
     if (my !== this.token) return;
@@ -214,5 +297,9 @@ export class Preview {
         ],
       }),
     });
+    if (line > 0 && line <= this.view.state.doc.lines) {
+      const l = this.view.state.doc.line(line);
+      this.view.dispatch({ selection: { anchor: l.from, head: l.to }, effects: EditorView.scrollIntoView(l.from, { y: "center" }) });
+    }
   }
 }

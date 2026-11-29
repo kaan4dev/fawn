@@ -1,0 +1,53 @@
+/** User preferences, kept in localStorage. Every read goes through `settings`. */
+export interface Settings {
+  fontSize: number;
+  previewFontSize: number;
+  cursorStyle: "bar" | "block" | "underline";
+  cursorBlink: boolean;
+  /** Rejoin lines that Claude/Codex hard-wrapped and drop their margin when copying. */
+  smartCopy: boolean;
+  copyOnSelect: boolean;
+  notifications: boolean;
+  confirmQuit: boolean;
+  scrollback: number;
+  /** Login shell to start; empty means the user's default shell. */
+  shell: string;
+}
+
+const DEFAULTS: Settings = {
+  fontSize: 13,
+  previewFontSize: 12,
+  cursorStyle: "bar",
+  cursorBlink: true,
+  smartCopy: true,
+  copyOnSelect: false,
+  notifications: true,
+  confirmQuit: true,
+  scrollback: 10000,
+  shell: "",
+};
+
+const KEY = "fawn.settings.v1";
+const listeners: ((s: Settings) => void)[] = [];
+
+function load(): Settings {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; }
+  catch { return { ...DEFAULTS }; }
+}
+
+export const settings: Settings = load();
+
+export function update(patch: Partial<Settings>) {
+  Object.assign(settings, patch);
+  settings.fontSize = clamp(settings.fontSize, 9, 28);
+  settings.previewFontSize = clamp(settings.previewFontSize, 9, 24);
+  settings.scrollback = clamp(settings.scrollback, 1000, 100000);
+  localStorage.setItem(KEY, JSON.stringify(settings));
+  listeners.forEach((l) => l(settings));
+}
+
+export function reset() { update({ ...DEFAULTS }); }
+export function onSettings(l: (s: Settings) => void) { listeners.push(l); }
+export const defaults = DEFAULTS;
+
+function clamp(n: number, lo: number, hi: number) { return Math.max(lo, Math.min(hi, Math.round(Number(n) || lo))); }

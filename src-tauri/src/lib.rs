@@ -1,6 +1,9 @@
+mod convert;
 mod fs;
 mod git;
 mod pty;
+mod servers;
+mod sessions;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
@@ -30,6 +33,9 @@ pub fn run() {
                         true,
                         &[
                             &PredefinedMenuItem::about(app, None, None)?,
+                            &PredefinedMenuItem::separator(app)?,
+                            &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+                            &MenuItem::with_id(app, "check-updates", "Check for Updates…", true, None::<&str>)?,
                             &PredefinedMenuItem::separator(app)?,
                             &PredefinedMenuItem::hide(app, None)?,
                             &PredefinedMenuItem::hide_others(app, None)?,
@@ -64,9 +70,12 @@ pub fn run() {
             )
         })
         .on_menu_event(|app, e| {
-            if e.id() == "quit" {
-                // The webview decides: it asks first when terminals are still running something.
-                let _ = app.emit("quit-requested", ());
+            // The webview decides what to do (e.g. it asks before quitting with running terminals).
+            match e.id().as_ref() {
+                "quit" => { let _ = app.emit("quit-requested", ()); }
+                "settings" => { let _ = app.emit("open-settings", ()); }
+                "check-updates" => { let _ = app.emit("check-updates", ()); }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -82,6 +91,19 @@ pub fn run() {
             fs::open_external,
             fs::reveal_in_finder,
             fs::list_files,
+            fs::open_url,
+            fs::paths_exist,
+            fs::read_bytes,
+            fs::write_bytes,
+            fs::read_note,
+            fs::write_note,
+            convert::unique_path,
+            convert::native_targets,
+            convert::convert_native,
+            servers::listening_servers,
+            servers::stop_server,
+            sessions::agent_sessions,
+            sessions::valid_session_id,
             git::git_status,
             git::git_diff,
             quit_app,

@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open as pickFolder, ask } from "@tauri-apps/plugin-dialog";
+import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
 import { Tabs, Tab, Workspace, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename } from "./tabs";
 import { FileTree } from "./explorer";
-import { Preview } from "./preview";
+import type { Preview } from "./preview";
 import { icon, hydrateIcons } from "./icons";
 import * as palette from "./palette";
 import { listen } from "@tauri-apps/api/event";
@@ -12,6 +12,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { settings, update as updateSettings, onSettings, reset as resetSettings } from "./settings";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 hydrateIcons();
@@ -19,8 +20,19 @@ hydrateIcons();
 const app = $("app");
 const tabs = new Tabs($("terminals"));
 const tree = new FileTree($("files"));
-const preview = new Preview($("preview-body"), $("preview-name"), $("pv-mode"),
-  ["pv-insert", "pv-reveal", "pv-open"].map((id) => $(id)));
+// The preview (CodeMirror and friends) loads on first use, so launching stays light.
+let previewMod: Preview | null = null;
+let previewLoading: Promise<Preview> | null = null;
+const loadPreview = () => (previewLoading ??= import("./preview").then((m) => (previewMod = new m.Preview(
+  $("preview-body"), $("preview-name"), $("pv-mode"), ["pv-insert", "pv-reveal", "pv-open"].map((id) => $(id))))));
+const preview = {
+  get path() { return previewMod?.path ?? null; },
+  get isChanged() { return previewMod?.isChanged ?? false; },
+  clear() { previewMod?.clear(); },
+  show: (...a: Parameters<Preview["show"]>) => void loadPreview().then((p) => p.show(...a)),
+  showUrl: (url: string) => void loadPreview().then((p) => p.showUrl(url)),
+  showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
+};
 
 // Layout: projects (folders) across the top, the current project's terminals down the left.
 let renaming = false;
@@ -71,6 +83,8 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       null,
       ...(w.commands.length ? [{ text: "Run", items: w.commands.map((c) => ({ text: c, action: () => tabs.run(c, w) })) }] : []),
       { text: "Save Command…", action: () => { tabs.switchWs(w); saveCommandPrompt(); } },
+      { text: "Notes", action: () => { tabs.switchWs(w); openNotes(); } },
+      { text: "Past Conversations…", action: () => pickSession(null, w) },
       null,
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameWs(w, v)) },
       { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: w.root }) },
@@ -171,12 +185,44 @@ function agentItems(kind: "claude" | "codex", w: Workspace): Item[] {
   return [
     { text: "New Session", action: () => tabs.goAI(kind, true, w, "new") },
     { text: "Continue Last Session", action: () => tabs.goAI(kind, true, w, "continue") },
-    { text: "Choose a Session…", action: () => tabs.goAI(kind, true, w, "pick") },
+    { text: "Choose a Session…", action: () => pickSession(kind, w) },
     null,
     { text: kind === "claude" ? "Skip Permissions" : "YOLO (Skip Approvals and Sandbox)", checked: yolo(kind), action: () => setYolo(kind, !yolo(kind)) },
   ];
 }
 function agentMenu(kind: "claude" | "codex", w: Workspace) { popup(agentItems(kind, w)); }
+
+interface Session { agent: "claude" | "codex"; id: string; title: string; updated: number }
+function ago(ms: number) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  return d < 30 ? `${d} d ago` : new Date(ms).toLocaleDateString();
+}
+/** Past conversations of this project, searchable; Enter resumes one in a new terminal. */
+async function pickSession(kind: "claude" | "codex" | null, w: Workspace) {
+  let all: Session[] | null = null;
+  palette.openList({
+    placeholder: `Resume a ${kind ? AGENT[kind] : "Claude or Codex"} conversation in ${w.name}`,
+    empty: "No past conversations for this project.",
+    onClose: () => tabs.active?.term.focus(),
+    items: async (q) => {
+      all ??= (await invoke<Session[]>("agent_sessions", { root: w.root })).filter((s) => !kind || s.agent === kind);
+      return all
+        .map((s) => ({ s, score: palette.fuzzy(q, s.title, 0) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => (q ? b.score - a.score : 0))
+        .map(({ s }) => ({
+          label: s.title,
+          detail: `${AGENT[s.agent]}, ${ago(s.updated)}`,
+          run: () => tabs.goAI(s.agent, true, w, { session: s.id }),
+        }));
+    },
+  });
+}
 
 // ---------- native context menus ----------
 type Item = { text: string; action?: () => void; enabled?: boolean; checked?: boolean; items?: Item[] } | null;
@@ -264,9 +310,28 @@ function showPreview(path: string | null) {
   app.classList.toggle("no-preview", !path);
   tree.select(path);
   if (path === preview.path) return;
-  if (path) preview.show(path, tree.git.has(path)); else preview.clear();
+  if (!path) preview.clear();
+  else if (/^https?:\/\//.test(path)) preview.showUrl(path);
+  else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
+  else preview.show(path, tree.git.has(path));
   requestAnimationFrame(() => tabs.active?.fit.fit());
 }
+/** Open something in the preview panel and remember it for this terminal. */
+function previewOpen(target: string, line = 0) {
+  if (tabs.active) tabs.active.previewPath = target;
+  if (line && !/^(https?:|notes:)/.test(target)) {
+    app.classList.remove("no-preview");
+    tree.select(target);
+    preview.show(target, tree.git.has(target), false, line);
+    requestAnimationFrame(() => tabs.active?.fit.fit());
+  } else showPreview(target);
+  tabs.save();
+}
+const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(u);
+tabs.onLink = (url, external) => (isLocal(url) && !external ? previewOpen(url) : openUrl(url));
+tabs.onFileLink = (path, line) => previewOpen(path, line);
+const openNotes = () => previewOpen("notes:" + tabs.activeWs.root);
+
 function closePreview() {
   if (tabs.active) tabs.active.previewPath = null;
   showPreview(null);
@@ -289,7 +354,7 @@ tabs.onChange = () => {
 // ---------- git: mark changed files, refresh with the tree ----------
 let gitBranch: string | null = null;
 let repoWeb: string | null = null;
-const openUrl = (url: string) => invoke("open_external", { path: url });
+const openUrl = (url: string) => invoke("open_url", { url });
 $("btn-repo").onclick = () => repoWeb && openUrl(repoWeb);
 $("btn-repo").oncontextmenu = (e) => {
   e.preventDefault();
@@ -382,6 +447,8 @@ for (const kind of ["claude", "codex"] as const) {
   b.oncontextmenu = (e) => { e.preventDefault(); agentMenu(kind, tabs.activeWs); };
 }
 $("btn-term").onclick = () => tabs.open();
+$("btn-notes").onclick = openNotes;
+$("btn-history").onclick = () => pickSession(null, tabs.activeWs);
 $("proj-path").onclick = () => invoke("reveal_in_finder", { path: tabs.activeWs.root });
 $("btn-hidden").onclick = async () => {
   await tree.setHidden(!tree.hidden);
@@ -390,20 +457,31 @@ $("btn-hidden").onclick = async () => {
 };
 $("btn-collapse").onclick = () => tree.collapseAll();
 tree.onExpandChange = () => tabs.save();
-tree.onFile = (p) => {
-  if (tabs.active) tabs.active.previewPath = p;
-  showPreview(p);
-  tabs.save();
-};
+tree.onFile = (p) => previewOpen(p);
 tree.onInsert = (p) => tabs.insert(quotePath(p) + " ");
-tree.onContext = (_e, p, dir) => popup([
-  ...(dir ? [] : [{ text: "Preview", action: () => tree.onFile(p) }, { text: "Open", action: () => invoke("open_external", { path: p }) }]),
+tree.onContext = async (_e, p, dir) => {
+  const conv = dir ? [] : await import("./convert").then((m) => m.targets(p)).catch(() => []);
+  const convItems = conv.map(({ to, label }) => ({ text: label, action: () => convertFile(p, to) }));
+  popup([
+  ...(dir ? [] : [{ text: "Preview", action: () => tree.onFile(p) }, { text: "Open in Default App", action: () => invoke("open_external", { path: p }) }]),
   { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: p }) },
   null,
   { text: "Type Path in Terminal", action: () => tabs.insert(quotePath(p) + " ") },
   { text: "Copy Path", action: () => navigator.clipboard.writeText(p) },
+  ...(convItems.length ? [null, { text: "Convert To", items: convItems }] : []),
   ...(dir ? [null, { text: "New Terminal Here", action: () => tabs.open(p) }, { text: "Add as Project", action: () => tabs.addWorkspace(basename(p), p) }] : []),
-]);
+  ]);
+};
+async function convertFile(p: string, to: string) {
+  try {
+    const { convert } = await import("./convert");
+    const out = await convert(p, to);
+    await tree.reload(true);
+    previewOpen(out);
+  } catch (err) {
+    message(`${basename(p)} could not be converted: ${err}`, { title: "Conversion failed", kind: "error" });
+  }
+}
 
 $("pv-insert").onclick = () => preview.path && tabs.insert(quotePath(preview.path) + " ");
 $("pv-reveal").onclick = () => preview.path && invoke("reveal_in_finder", { path: preview.path });
@@ -506,7 +584,14 @@ addEventListener("keydown", (e) => {
   if (e.key === "Enter") return askBothPrompt();
   if (e.ctrlKey && /^Digit[1-9]$/.test(e.code)) return tabs.byIndex(Number(e.code.slice(5)) - 1);
   if (/^Digit[1-9]$/.test(e.code)) return tabs.wsByIndex(Number(e.code.slice(5)) - 1);
+  if (["=", "+"].includes(e.key)) return zoom(1);
+  if (e.key === "-") return zoom(-1);
+  if (e.key === "0") return updateSettings({ fontSize: 13, previewFontSize: 12 });
+  if (e.key === ",") return openSettings();
   switch (e.key.toLowerCase()) {
+    case "f": return openSearch();
+    case "c": tabs.rawCopy = true; return void document.execCommand("copy");
+    case "n": return openNotes();
     case "t": return void (e.shiftKey ? tabs.reopen() : tabs.open());
     case "w": return tabs.active && void closeTab(tabs.active);
     case "j": return tabs.toggleAI();
@@ -524,6 +609,126 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { if (e.key === "Control") tabs.endCycle(); });
 addEventListener("blur", () => tabs.endCycle());
 
+// ---------- zoom ----------
+function zoom(d: number) {
+  updateSettings({ fontSize: settings.fontSize + d, previewFontSize: settings.previewFontSize + d });
+}
+
+// ---------- terminal search (⌘F) ----------
+const sbar = $("search");
+const sInput = $<HTMLInputElement>("search-input");
+const sCount = $("search-count");
+let searchTab: Tab | null = null;
+const SEARCH_DECOR = { matchBackground: "#4a4430", activeMatchBackground: "#8a6d2b", matchOverviewRuler: "#e3c27f", activeMatchColorOverviewRuler: "#f5b94a" };
+function openSearch() {
+  searchTab = tabs.active;
+  if (!searchTab) return;
+  sbar.classList.remove("hidden");
+  const sel = searchTab.term.getSelection();
+  if (sel && !sel.includes("\n")) sInput.value = sel;
+  sInput.focus();
+  sInput.select();
+  runSearch(true);
+}
+function closeSearch() {
+  sbar.classList.add("hidden");
+  searchTab?.search.clearDecorations();
+  searchTab?.term.focus();
+  searchTab = null;
+}
+function runSearch(forward: boolean, incremental = false) {
+  const t = searchTab;
+  if (!t) return;
+  const q = sInput.value;
+  if (!q) { t.search.clearDecorations(); sCount.textContent = ""; return; }
+  const opts = { caseSensitive: /[A-Z]/.test(q), incremental, decorations: SEARCH_DECOR };
+  const found = forward ? t.search.findNext(q, opts) : t.search.findPrevious(q, opts);
+  if (!found) sCount.textContent = "No results";
+}
+sInput.addEventListener("input", () => runSearch(true, true));
+sInput.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Enter") { e.preventDefault(); runSearch(!e.shiftKey); }
+  else if (e.key === "Escape") closeSearch();
+  else if (e.metaKey && e.key.toLowerCase() === "g") { e.preventDefault(); runSearch(!e.shiftKey); }
+});
+$("search-prev").onclick = () => runSearch(false);
+$("search-next").onclick = () => runSearch(true);
+$("search-close").onclick = closeSearch;
+tabs.onSearchResults = (t, idx, count) => {
+  if (t !== searchTab) return;
+  sCount.textContent = count ? `${idx + 1} of ${count}` : sInput.value ? "No results" : "";
+};
+
+// ---------- running servers ----------
+interface Server { pid: number; port: number; command: string; cwd: string | null }
+let lastServerSig = "";
+async function refreshServers() {
+  if (document.hidden || !tabs.activeWs) return;
+  const root = tabs.activeWs.root;
+  const all = await invoke<Server[]>("listening_servers");
+  // A server belongs to this project when it runs from inside the project folder.
+  const mine = all.filter((s) => s.cwd && (s.cwd === root || s.cwd.startsWith(root + "/")));
+  const sig = root + "|" + mine.map((s) => `${s.pid}:${s.port}`).join(",");
+  if (sig === lastServerSig) return;
+  lastServerSig = sig;
+  const box = $("servers");
+  box.replaceChildren(...mine.map((s) => {
+    const row = document.createElement("div");
+    row.className = "server";
+    row.innerHTML = `<span class="dot"></span><button class="port"></button><span class="proc"></span><button class="stop" title="Stop this server">Stop</button>`;
+    const url = `http://localhost:${s.port}`;
+    const port = row.querySelector<HTMLElement>(".port")!;
+    port.textContent = `:${s.port}`;
+    port.title = `Preview ${url} here. ⌥-click opens it in your browser.`;
+    port.onclick = (e) => (e.altKey ? openUrl(url) : previewOpen(url));
+    row.querySelector(".proc")!.textContent = s.command;
+    row.querySelector<HTMLElement>(".stop")!.onclick = async () => {
+      if (!(await ask(`Stop ${s.command} on port ${s.port}?`, { title: "Stop server?", kind: "warning", okLabel: "Stop", cancelLabel: "Cancel" }))) return;
+      try { await invoke("stop_server", { pid: s.pid }); } catch (err) { message(String(err), { title: "Could not stop the server", kind: "error" }); }
+      lastServerSig = "";
+      setTimeout(refreshServers, 600);
+    };
+    return row;
+  }));
+  box.classList.toggle("hidden", !mine.length);
+}
+setInterval(refreshServers, 4000);
+
+// ---------- settings (⌘,) ----------
+const dlg = $<HTMLDialogElement>("settings");
+function openSettings() {
+  const f = dlg.querySelector("form")!;
+  for (const [k, v] of Object.entries(settings)) {
+    const input = f.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | null;
+    if (!input) continue;
+    if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = Boolean(v);
+    else input.value = String(v);
+  }
+  (f.elements.namedItem("yoloClaude") as HTMLInputElement).checked = yolo("claude");
+  (f.elements.namedItem("yoloCodex") as HTMLInputElement).checked = yolo("codex");
+  $("about-version").textContent = appVersion;
+  dlg.showModal();
+}
+dlg.querySelector("form")!.addEventListener("input", (e) => {
+  const input = e.target as HTMLInputElement;
+  if (input.name === "yoloClaude") return setYolo("claude", input.checked);
+  if (input.name === "yoloCodex") return setYolo("codex", input.checked);
+  if (!(input.name in settings)) return;
+  const cur = (settings as any)[input.name];
+  updateSettings({ [input.name]: typeof cur === "boolean" ? input.checked : typeof cur === "number" ? Number(input.value) : input.value } as any);
+});
+$("settings-done").onclick = () => dlg.close();
+$("about-link").onclick = (e) => { e.preventDefault(); openUrl("https://github.com/kaan4dev/fawn"); };
+$("settings-reset").onclick = () => { resetSettings(); dlg.close(); openSettings(); };
+$("settings-update").onclick = () => checkForUpdate(true);
+dlg.addEventListener("close", () => tabs.active?.term.focus());
+listen("open-settings", openSettings);
+listen("check-updates", () => checkForUpdate(true));
+let appVersion = "";
+import("@tauri-apps/api/app").then((m) => m.getVersion()).then((v) => (appVersion = v));
+onSettings(() => requestAnimationFrame(() => tabs.layout()));
+
 // ---------- notifications: an agent finished while you were elsewhere ----------
 let canNotify = false;
 (async () => {
@@ -531,13 +736,13 @@ let canNotify = false;
   if (!canNotify) canNotify = (await requestPermission()) === "granted";
 })();
 tabs.onFinished = (t) => {
-  if (!canNotify || (document.hasFocus() && tabs.visible().includes(t))) return;
+  if (!canNotify || !settings.notifications || (document.hasFocus() && tabs.visible().includes(t))) return;
   sendNotification({ title: `${tabs.title(t)} is done`, body: `${t.ws.name}: finished or waiting for you.` });
 };
 
 // ---------- quitting: ask first when something is still running ----------
 async function confirmQuit(): Promise<boolean> {
-  const busy = tabs.tabs.filter((t) => tabs.isBusy(t));
+  const busy = settings.confirmQuit ? tabs.tabs.filter((t) => tabs.isBusy(t)) : [];
   if (!busy.length) return true;
   const names = [...new Set(busy.map((t) => `${tabs.title(t)} (${t.ws.name})`))].slice(0, 4).join(", ");
   return ask(`${busy.length} terminal${busy.length === 1 ? " is" : "s are"} still running: ${names}. Quitting stops ${busy.length === 1 ? "it" : "them"}.`,
@@ -550,11 +755,11 @@ getCurrentWindow().onCloseRequested(async (e) => {
 });
 
 // ---------- updates: check GitHub releases once at launch ----------
-async function checkForUpdate() {
-  if (import.meta.env.DEV) return;
+async function checkForUpdate(manual = false) {
+  if (import.meta.env.DEV) { if (manual) message("Updates are checked in the installed app, not in development.", { title: "Fawn" }); return; }
   try {
     const update = await check();
-    if (!update) return;
+    if (!update) { if (manual) message(`You have the latest version of Fawn (${appVersion}).`, { title: "No updates" }); return; }
     const go = await ask(`Fawn ${update.version} is available. You have ${update.currentVersion}.${update.body ? "\n\n" + update.body.slice(0, 600) : ""}`,
       { title: "Update Fawn?", kind: "info", okLabel: "Install and Restart", cancelLabel: "Later" });
     if (!go || !(await confirmQuit())) return;
@@ -562,6 +767,7 @@ async function checkForUpdate() {
     await relaunch();
   } catch (err) {
     console.warn("update check failed", err);
+    if (manual) message(`Could not check for updates: ${err}`, { title: "Update check failed", kind: "error" });
   }
 }
 setTimeout(checkForUpdate, 4000);

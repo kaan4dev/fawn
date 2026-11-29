@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { humanSize } from "./preview";
+import { humanSize } from "./util";
 import { icon } from "./icons";
 
 interface Entry { name: string; path: string; dir: boolean; size: number }

@@ -20,8 +20,11 @@
           <button id="btn-claude" class="launch" title="Go to Claude in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="claude"></i><span>Claude</span></button>
           <button id="btn-codex" class="launch" title="Go to Codex in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="codex"></i><span>Codex</span></button>
           <button id="btn-term" class="launch icon-only" title="New terminal (⌘T)"><i data-icon="plus"></i></button>
+          <button id="btn-history" class="launch icon-only" title="Past Claude and Codex conversations in this project"><i data-icon="history"></i></button>
+          <button id="btn-notes" class="launch icon-only" title="Project notes (⌘⇧N)"><i data-icon="notes"></i></button>
         </div>
         <ul id="terms" aria-label="Terminals"></ul>
+        <div id="servers" class="hidden" aria-label="Servers running in this project"></div>
         <div id="commands" aria-label="Saved commands"></div>
         <div id="files-bar">
           <span>Files</span>
@@ -32,6 +35,13 @@
       </aside>
 
       <main id="terminals">
+        <div id="search" class="hidden" role="search">
+          <input id="search-input" placeholder="Find in terminal" spellcheck="false" autocomplete="off" />
+          <span id="search-count"></span>
+          <button id="search-prev" class="tool" title="Previous (⇧Enter)"><i data-icon="up"></i></button>
+          <button id="search-next" class="tool flip" title="Next (Enter)"><i data-icon="up"></i></button>
+          <button id="search-close" class="tool" title="Close (Esc)"><i data-icon="close"></i></button>
+        </div>
         <div id="tabbar" data-tauri-drag-region>
           <div id="tabstrip" role="tablist" aria-label="Projects"></div>
           <button id="btn-newtab" class="tool" title="Add project folder"><i data-icon="plus"></i></button>
@@ -58,6 +68,50 @@
         <div id="preview-body"></div>
       </aside>
     </div>
+
+    <dialog id="settings" aria-label="Settings">
+      <form method="dialog">
+        <h2>Settings</h2>
+        <fieldset>
+          <legend>Terminal</legend>
+          <label>Font size <input name="fontSize" type="number" min="9" max="28" /></label>
+          <label>Cursor
+            <select name="cursorStyle"><option value="bar">Bar</option><option value="block">Block</option><option value="underline">Underline</option></select>
+          </label>
+          <label class="check"><input name="cursorBlink" type="checkbox" /> Blinking cursor</label>
+          <label>Scrollback lines <input name="scrollback" type="number" min="1000" max="100000" step="1000" /></label>
+          <label>Shell <input name="shell" placeholder="Your login shell" spellcheck="false" /></label>
+          <p class="help">Leave empty to use your login shell. A custom shell must be listed in /etc/shells and applies to new terminals.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Copying</legend>
+          <label class="check"><input name="smartCopy" type="checkbox" /> Fix wrapped lines when copying</label>
+          <p class="help">Rejoins long lines that Claude and Codex wrap at the edge and removes their left margin, so copied code pastes as written. ⌘⇧C copies exactly what is on screen.</p>
+          <label class="check"><input name="copyOnSelect" type="checkbox" /> Copy as soon as text is selected</label>
+        </fieldset>
+        <fieldset>
+          <legend>Agents</legend>
+          <label class="check"><input name="yoloClaude" type="checkbox" /> Start Claude without permission prompts</label>
+          <label class="check"><input name="yoloCodex" type="checkbox" /> Start Codex without approvals or sandbox</label>
+          <label class="check"><input name="notifications" type="checkbox" /> Notify me when an agent finishes in the background</label>
+        </fieldset>
+        <fieldset>
+          <legend>Preview</legend>
+          <label>Code font size <input name="previewFontSize" type="number" min="9" max="24" /></label>
+        </fieldset>
+        <fieldset>
+          <legend>App</legend>
+          <label class="check"><input name="confirmQuit" type="checkbox" /> Ask before quitting while something is running</label>
+          <p class="help">Fawn <span id="about-version"></span>. Source and releases: <a href="#" id="about-link">github.com/kaan4dev/fawn</a></p>
+        </fieldset>
+        <footer>
+          <button type="button" id="settings-update">Check for Updates</button>
+          <button type="button" id="settings-reset">Restore Defaults</button>
+          <span class="spacer"></span>
+          <button type="button" id="settings-done" class="primary">Done</button>
+        </footer>
+      </form>
+    </dialog>
 
     <div id="palette" class="hidden" role="dialog">
       <input id="palette-input" autocomplete="off" spellcheck="false" />
