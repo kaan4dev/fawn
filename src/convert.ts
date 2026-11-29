@@ -42,12 +42,12 @@ async function rowsToXlsx(rows: string[][]) {
   return wb.xlsx.writeBuffer();
 }
 
-function toObjects(rows: string[][]) {
+export function toObjects(rows: string[][]) {
   const [head = [], ...body] = rows;
   return body.filter((r) => r.some((v) => v !== "")).map((r) => Object.fromEntries(head.map((h, i) => [h || `column${i + 1}`, r[i] ?? ""])));
 }
 
-function fromJson(src: string): string[][] {
+export function fromJson(src: string): string[][] {
   const data = JSON.parse(src);
   const list: Record<string, unknown>[] = Array.isArray(data) ? data : [data];
   const keys = [...new Set(list.flatMap((o) => (o && typeof o === "object" ? Object.keys(o) : [])))];
