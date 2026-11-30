@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Phone: when Claude or Codex asks for permission, the question and its options appear as large buttons; one tap answers.
+- Phone: the task queue of a terminal, with adding tasks, start and pause.
+- Phone: send a photo to the agent. It is resized on the phone, checked to be an image on the Mac and its path typed into the terminal.
+- Settings has a place for a Buy Me a Coffee link, shown once the page exists.
+
 ## 0.5.3
 
 - Phone: terminal names in the list are left-aligned.

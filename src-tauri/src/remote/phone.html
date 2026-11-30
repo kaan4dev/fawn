@@ -83,6 +83,33 @@
   .send { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--ink); flex: none; }
   .send:disabled { opacity: .35; }
   button:active { opacity: .7; }
+
+  /* an agent asking for permission: answer with one tap */
+  .ask { display: none; margin: 0 12px 10px; padding: 14px; border-radius: 16px; background: #26272c; box-shadow: 0 0 0 1px rgba(245,185,74,.35), 0 10px 30px rgba(0,0,0,.35); }
+  .ask.on { display: block; }
+  .ask p { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 1.35; }
+  .ask .opts { display: flex; flex-direction: column; gap: 6px; }
+  .ask .opts button { text-align: left; padding: 12px 14px; border-radius: 11px; background: rgba(255,255,255,.06); font-size: 15px; }
+  .ask .opts button:first-child { background: var(--text); color: var(--ink); font-weight: 600; }
+  /* header buttons, sheet */
+  .hbtn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; color: var(--muted); border-radius: 10px; }
+  .hbtn .n { position: absolute; top: 2px; right: 0; font-size: 10px; font-weight: 600; background: var(--signal); color: var(--ink); border-radius: 8px; padding: 0 4px; }
+  .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 8; }
+  .sheet.on { display: block; }
+  .sheet .card { position: absolute; left: 0; right: 0; bottom: 0; max-height: 82vh; overflow-y: auto; background: #1f2024; border-radius: 18px 18px 0 0; padding: 10px 16px calc(var(--bottom) + 18px); }
+  .sheet .grab { width: 38px; height: 5px; border-radius: 3px; background: #3a3b41; margin: 2px auto 12px; }
+  .sheet h3 { margin: 0 0 4px; font-size: 18px; }
+  .sheet .hint { color: var(--faint); font-size: 13px; margin: 0 0 12px; }
+  .sheet ol { margin: 0 0 14px; padding-left: 22px; line-height: 1.5; }
+  .sheet li { padding: 4px 0; color: var(--muted); white-space: pre-wrap; }
+  .sheet li.done { color: var(--faint); text-decoration: line-through; }
+  .sheet li.now { color: var(--text); font-weight: 600; }
+  .sheet li.now::marker { color: var(--signal); }
+  .sheet textarea { width: 100%; min-height: 110px; margin-bottom: 10px; }
+  .sheet .actions { display: flex; gap: 8px; }
+  .sheet .actions button { flex: 1; height: 44px; border-radius: 12px; background: var(--raise); font-weight: 600; }
+  .sheet .actions button.primary { background: var(--text); color: var(--ink); }
+  .cam { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--raise); color: var(--muted); flex: none; }
 </style>
 </head>
 <body>
@@ -104,22 +131,31 @@
   <header class="bar">
     <button class="back" id="back"><svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
     <div class="title"><b id="ttitle"></b><small id="tsub"></small></div>
-    <div class="spacer"><span class="dot" id="tdot"></span></div>
+    <div class="spacer"><button class="hbtn" id="qbtn" aria-label="Task queue"><svg class="ic" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.3 3.2l1 .8-1 .8M2.3 7.2l1 .8-1 .8"/></svg></button><span class="dot" id="tdot"></span></div>
   </header>
   <nav class="switch" id="switch" aria-label="Terminals in this project"></nav>
   <pre id="out" aria-live="polite"></pre>
+  <div class="ask" id="ask"><p id="askq"></p><div class="opts" id="asko"></div></div>
   <div class="dock">
     <div class="chips" id="chips"></div>
     <div class="keys">
       <button data-key="enter">Enter</button><button data-key="esc">Esc</button><button data-key="up">↑</button><button data-key="down">↓</button><button data-key="tab">Tab</button><button data-key="ctrl-c" class="stop">⌃C</button>
     </div>
     <div class="compose">
+      <label class="cam" aria-label="Send a photo"><svg class="ic" viewBox="0 0 16 16"><path d="M2 5.5h2.5l1.5-2h4l1.5 2H14v7.5H2z"/><circle cx="8" cy="9" r="2.3"/></svg><input type="file" id="photo" accept="image/*" hidden></label>
       <textarea id="text" rows="1" placeholder="Message" autocapitalize="sentences"></textarea>
       <button class="send" id="send" aria-label="Send" disabled><svg class="ic" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg></button>
     </div>
   </div>
 </section>
 <div class="status" id="status"></div>
+<div class="sheet" id="sheet"><div class="card"><div class="grab"></div>
+  <h3>Task queue</h3>
+  <p class="hint">Each task is sent when the agent finishes the previous one. Separate tasks with an empty line.</p>
+  <ol id="qlist"></ol>
+  <textarea id="qtext" placeholder="Run the dry run and fix what it reports&#10;&#10;Update history.md with what changed"></textarea>
+  <div class="actions"><button id="qadd">Add</button><button id="qgo" class="primary">Start</button></div>
+</div></div>
 
 <script>
   // The pairing key arrives in the link's #fragment and is kept on this phone only.
@@ -235,8 +271,71 @@
       });
       pre.replaceChildren(frag);
       if (atBottom) pre.scrollTop = pre.scrollHeight;
+      drawAsk(d.prompt);
+      lastQueue = d.queue;
+      const n = d.queue && d.queue.items.length ? `${Math.min(d.queue.done, d.queue.items.length)}/${d.queue.items.length}` : "";
+      $("qbtn").querySelector(".n")?.remove();
+      if (n) $("qbtn").appendChild(el("span", "n", n));
+      if ($("sheet").classList.contains("on")) drawQueue();
     } catch (e) { toast(e.message, 0); }
   }
+
+  // --- permission questions ---
+  let askKey = "";
+  function drawAsk(p) {
+    const box = $("ask");
+    if (!p) { box.classList.remove("on"); askKey = ""; return; }
+    const key = p.question + p.choices.map((c) => c.label).join("|");
+    if (key === askKey) return;
+    askKey = key;
+    $("askq").textContent = p.question;
+    $("asko").replaceChildren(...p.choices.map((c) => {
+      const b = el("button", "", c.label);
+      b.onclick = () => api("choose", { key: current, send: c.send }).then(() => { box.classList.remove("on"); setTimeout(() => tail(false), 500); }).catch((e) => toast(e.message));
+      return b;
+    }));
+    box.classList.add("on");
+    if (navigator.vibrate) navigator.vibrate(30);
+  }
+
+  // --- task queue ---
+  let lastQueue = null;
+  function drawQueue() {
+    const q = lastQueue;
+    $("qlist").replaceChildren(...(q ? q.items : []).map((t, i) => el("li", i < q.done ? "done" : i === q.done && q.running ? "now" : "", t)));
+    const go = $("qgo");
+    go.textContent = q && q.running ? "Pause" : q && q.done ? "Resume" : "Start";
+    go.style.display = q && q.done < q.items.length ? "" : "none";
+  }
+  $("qbtn").onclick = () => { drawQueue(); $("sheet").classList.add("on"); };
+  $("sheet").onclick = (e) => { if (e.target === $("sheet")) $("sheet").classList.remove("on"); };
+  $("qadd").onclick = async () => {
+    const v = $("qtext").value.trim();
+    if (!v) return;
+    try { await api("queue-add", { key: current, text: v }); $("qtext").value = ""; toast("Added to the queue"); tail(false); } catch (e) { toast(e.message); }
+  };
+  $("qgo").onclick = async () => {
+    try { await api(lastQueue && lastQueue.running ? "queue-pause" : "queue-start", { key: current }); tail(false); } catch (e) { toast(e.message); }
+  };
+
+  // --- photos: shrink on the phone, then hand the path to the agent ---
+  $("photo").onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file || current === null) return;
+    toast("Sending photo…", 0);
+    try {
+      const img = await createImageBitmap(file);
+      const scale = Math.min(1, 2048 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      const data = c.toDataURL("image/jpeg", 0.85);
+      await api("photo", { key: current, data });
+      toast("Photo sent. Add what Claude should look at, then Send.");
+      text.focus();
+    } catch (err) { toast(err.message || "The photo could not be sent."); }
+  };
 
   document.querySelectorAll("[data-agent]").forEach((b) => (b.onclick = async () => {
     try {

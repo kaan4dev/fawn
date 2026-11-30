@@ -43,12 +43,17 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 
 **From your phone**
 - Turn on phone control in Settings and scan the code: your iPhone shows every terminal and what it printed, and you can send Claude a message, a quick command, Enter or ⌃C. It works on your Wi-Fi, and from anywhere when the free Tailscale app runs on the Mac and the phone. It needs no Fawn account, keeps the Mac awake while on, and is off until you turn it on.
+- When an agent asks for permission, answer it from the phone with one tap.
+- Add tasks to an agent's queue and start or pause it from the phone.
+- Take a photo (an error on another screen, a whiteboard) and hand it to the agent.
 - Get an iMessage when an agent finishes, with the files it changed.
 
 <p>
   <img src="docs/images/phone-home.png" width="260" alt="Fawn on the phone: projects, Claude and Codex, terminals with their status">
   &nbsp;
   <img src="docs/images/phone-terminal.png" width="260" alt="A Claude terminal on the phone with quick commands, keys and a message box">
+  &nbsp;
+  <img src="docs/images/phone-approve.png" width="260" alt="Answering Claude's permission question from the phone">
 </p>
 
 **Secrets**

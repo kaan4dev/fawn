@@ -192,10 +192,19 @@ fn serve(app: AppHandle, server: Arc<tiny_http::Server>, token: String, pending:
             let _ = req.respond(json(401, r#"{"error":"Pair again: scan the code in Fawn's Settings."}"#.into()));
             continue;
         }
+        // Paired phones only from here on; photos may be a few megabytes.
         let mut raw = String::new();
-        if req.as_reader().take(64 * 1024).read_to_string(&mut raw).is_err() { let _ = req.respond(json(400, "{}".into())); continue; }
-        let Ok(parsed) = serde_json::from_str::<Req>(&raw) else { let _ = req.respond(json(400, "{}".into())); continue; };
-        if !["state", "tail", "send", "key", "command", "agent"].contains(&parsed.action.as_str()) { let _ = req.respond(json(400, "{}".into())); continue; }
+        if req.as_reader().take(16 * 1024 * 1024).read_to_string(&mut raw).is_err() { let _ = req.respond(json(400, "{}".into())); continue; }
+        let Ok(mut parsed) = serde_json::from_str::<Req>(&raw) else { let _ = req.respond(json(400, "{}".into())); continue; };
+        const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo"];
+        if !ALLOWED.contains(&parsed.action.as_str()) { let _ = req.respond(json(400, "{}".into())); continue; }
+        // A photo is saved here, and the webview is only asked to type its path.
+        if parsed.action == "photo" {
+            match save_photo(&app, &parsed.body) {
+                Ok(path) => { parsed.action = "attach".into(); parsed.body = serde_json::json!({ "key": parsed.body.get("key"), "path": path }); }
+                Err(e) => { let _ = req.respond(json(400, serde_json::json!({ "error": e }).to_string())); continue; }
+            }
+        }
         let id = next_id; next_id += 1;
         let (tx, rx) = mpsc::channel();
         pending.lock().unwrap().insert(id, tx);
@@ -204,6 +213,30 @@ fn serve(app: AppHandle, server: Arc<tiny_http::Server>, token: String, pending:
         pending.lock().unwrap().remove(&id);
         let _ = req.respond(json(status, body));
     }
+}
+
+/// A photo from the phone: base64 JPEG/PNG/HEIC, at most 12 MB, into Fawn's attachments folder.
+fn save_photo(app: &AppHandle, body: &serde_json::Value) -> Result<String, String> {
+    use base64::Engine;
+    use tauri::Manager;
+    let data = body.get("data").and_then(|d| d.as_str()).ok_or("No photo.")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.split(',').next_back().unwrap_or(data)).map_err(|_| "The photo could not be read.")?;
+    if bytes.len() > 12 * 1024 * 1024 { return Err("The photo is larger than 12 MB.".into()); }
+    let ext = photo_ext(&bytes).ok_or("Only JPEG, PNG and HEIC photos can be sent.")?;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("attachments");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let path = dir.join(format!("phone-{stamp}.{ext}"));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Recognise the image type from its first bytes, never from what the phone claims.
+fn photo_ext(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("jpg") }
+    else if b.starts_with(b"\x89PNG") { Some("png") }
+    else if b.len() > 12 && &b[4..8] == b"ftyp" && (&b[8..12] == b"heic" || &b[8..12] == b"heix" || &b[8..12] == b"mif1") { Some("heic") }
+    else { None }
 }
 
 #[cfg(test)]
@@ -234,6 +267,14 @@ mod tests {
         let ifc = "lo0: flags\n\tinet 127.0.0.1 netmask 0xff000000\nen0: flags\n\tinet 192.168.1.20 netmask\nutun4: flags\n\tinet 100.101.7.12 --> 100.101.7.12 netmask 0xffffffff\n";
         assert_eq!(parse_tailscale(ifc).as_deref(), Some("100.101.7.12"));
         assert_eq!(parse_tailscale("\tinet 100.20.0.1 netmask"), None, "outside 100.64.0.0/10");
+    }
+
+    #[test]
+    fn photo_types() {
+        assert_eq!(photo_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(photo_ext(b"\x89PNG\r\n"), Some("png"));
+        assert_eq!(photo_ext(b"\0\0\0\x18ftypheic0000"), Some("heic"));
+        assert_eq!(photo_ext(b"<html>"), None);
     }
 
     #[test]

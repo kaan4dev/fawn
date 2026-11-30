@@ -14,6 +14,8 @@ import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { settings, update as updateSettings, onSettings, reset as resetSettings } from "./settings";
 import { createPanels } from "./panels";
+import { detectChoices, validChoice } from "./phonelib";
+import { DONATE_URL } from "./links";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 hydrateIcons();
@@ -838,6 +840,7 @@ $("settings-done").onclick = () => dlg.close();
 $("about-link").onclick = (e) => { e.preventDefault(); openUrl("https://github.com/kaan4dev/fawn"); };
 $("settings-reset").onclick = () => { resetSettings(); dlg.close(); openSettings(); };
 $("settings-update").onclick = () => checkForUpdate(true);
+if (DONATE_URL) { $("settings-donate").classList.remove("hidden"); $("settings-donate").onclick = () => openUrl(DONATE_URL); }
 $("phone-test").onclick = async () => {
   try { await invoke("send_imessage", { to: settings.phone, text: "Fawn will message you here when Claude or Codex finishes." }); message("Sent. Check your phone.", { title: "iMessage" }); }
   catch (e) { message(String(e), { title: "iMessage", kind: "error" }); }
@@ -903,12 +906,29 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   }
   if (!tab) return reply(404, { error: "That terminal is closed." });
   if (action === "tail") {
-    return reply(200, { title: tabs.title(tab), project: tab.ws.name, kind: tabs.effectiveKind(tab), status: phoneStatus(tab), lines: colorLines(tab.term, 140) });
+    const lines = colorLines(tab.term, 140);
+    const prompt = detectChoices(lines.map((segs) => segs.map((x) => x[0]).join("")));
+    const q = tab.queue;
+    return reply(200, {
+      title: tabs.title(tab), project: tab.ws.name, kind: tabs.effectiveKind(tab), status: phoneStatus(tab), lines, prompt,
+      queue: q ? { items: q.items, done: q.done, running: q.running } : null,
+    });
   }
   if (action === "send" && typeof b.text === "string" && b.text.length <= 20000) {
     if (b.enter) tabs.sendPrompt(tab, b.text); else invoke("pty_write", { id: tab.ptyId, data: b.text });
     return reply(200, {});
   }
+  if (action === "choose" && validChoice(b.send)) { invoke("pty_write", { id: tab.ptyId, data: b.send }); return reply(200, {}); }
+  if (action === "attach" && typeof b.path === "string") { invoke("pty_write", { id: tab.ptyId, data: quotePath(b.path) + " " }); return reply(200, { path: b.path }); }
+  if (action === "queue-add" && typeof b.text === "string" && b.text.length <= 50000) {
+    const items = b.text.split(/\n\s*\n/).map((x: string) => x.trim()).filter(Boolean);
+    if (tab.queue && tab.queue.done < tab.queue.items.length) tab.queue.items.push(...items);
+    else tab.queue = { items, done: 0, running: false };
+    tabs.save(); tabs.onChange();
+    return reply(200, {});
+  }
+  if (action === "queue-start") { tabs.startQueue(tab); return reply(200, {}); }
+  if (action === "queue-pause") { if (tab.queue) { tab.queue.running = false; tabs.save(); tabs.onChange(); } return reply(200, {}); }
   if (action === "key" && KEYS[b.name]) { invoke("pty_write", { id: tab.ptyId, data: KEYS[b.name] }); return reply(200, {}); }
   if (action === "command" && tab.ws.commands.includes(b.cmd)) {
     invoke("pty_write", { id: tab.ptyId, data: b.cmd });
