@@ -7,6 +7,10 @@ import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/sea
 import { tags as t } from "@lezer/highlight";
 import { marked } from "marked";
 import { humanSize, safeHtml, neuterLinks } from "./util";
+import { ask, message } from "@tauri-apps/plugin-dialog";
+import { history, historyKeymap, defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { bracketMatching, indentOnInput } from "@codemirror/language";
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { SHEET, DOC } from "./office";
 import { settings, onSettings } from "./settings";
 
@@ -53,7 +57,9 @@ const NOTES_THEME = EditorView.theme({
 const PANEL_THEME = EditorView.theme({
   "&": { color: C.text, backgroundColor: "transparent", height: "100%" },
   ".cm-scroller": { fontFamily: '"SF Mono", ui-monospace, Menlo, monospace', lineHeight: "1.65", letterSpacing: "-0.01em", fontSize: "var(--preview-font, 12px)" },
-  ".cm-content": { padding: "12px 0 32px", caretColor: "transparent" },
+  ".cm-content": { padding: "12px 0 32px", caretColor: "#e3e0db" },
+  ".cm-cursor": { borderLeftColor: "#e3e0db", borderLeftWidth: "2px" },
+  ".cm-matchingBracket": { backgroundColor: "rgba(142, 170, 230, 0.25)", outline: "none" },
   ".cm-line": { padding: "0 20px 0 6px" },
   ".cm-gutters": { backgroundColor: "transparent", color: "#4f4e4b", border: "none", paddingLeft: "10px" },
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "28px", fontSize: "11px", paddingRight: "6px" },
@@ -154,43 +160,126 @@ export class Preview {
     this.body.append(bar, frame);
   }
 
-  /** The project's notes, editable, saved as you type. */
+  /** The project's notes: Markdown, saved as you type, optionally mirrored to Apple Notes. */
   async showNotes(root: string, name: string) {
     const my = ++this.token;
     const [file, text] = await invoke<[string, string]>("read_note", { root });
     if (my !== this.token) return;
     this.path = "notes:" + root;
     this.reset();
-    this.head(`Notes for ${name}`, `${file}\nSaved automatically. Only on this Mac, never inside the project.`, false);
+    this.head(`${name} notes`, `${file}\nSaved automatically, only on this Mac.`, false);
     this.notesFile = file;
-    const { markdown } = await import("@codemirror/lang-markdown");
-    if (my !== this.token) return;
-    let timer = 0;
-    this.view = new EditorView({
-      parent: this.body,
-      state: EditorState.create({
-        doc: text || "",
-        extensions: [
-          highlightSpecialChars(), drawSelection(), EditorView.lineWrapping, PANEL_THEME, NOTES_THEME,
-          syntaxHighlighting(highlight), markdown(), search({ top: true }), keymap.of(searchKeymap),
-          EditorView.updateListener.of((u) => {
-            if (!u.docChanged) return;
-            clearTimeout(timer);
-            const doc = u.state.doc.toString();
-            timer = window.setTimeout(() => invoke("write_note", { root, text: doc }), 400);
-          }),
-          EditorView.contentAttributes.of({ "aria-label": "Project notes", spellcheck: "true" }),
-        ],
-      }),
-    });
-    if (!text) this.view.dispatch({ changes: { from: 0, insert: "" } });
-    this.view.focus();
+    let doc = text;
+    let mode: "write" | "read" = text.trim() ? "read" : "write";
+
+    const bar = document.createElement("div");
+    bar.className = "web-bar notes-bar";
+    const seg = document.createElement("div");
+    seg.className = "seg";
+    const status = document.createElement("span");
+    status.className = "notes-status";
+    const btn = (label: string, title: string, run: () => void) => {
+      const b = document.createElement("button");
+      b.textContent = label; b.title = title; b.onclick = run;
+      return b;
+    };
+    const holder = document.createElement("div");
+    holder.className = "notes-holder";
+    this.body.append(bar, holder);
+
+    // Apple Notes mirror, a few seconds after typing stops.
+    let syncTimer = 0;
+    const syncNow = async () => {
+      if (!settings.appleNotes) { status.textContent = ""; return; }
+      status.textContent = "Copying to Apple Notes…";
+      try {
+        const { marked } = await import("marked");
+        const html = await safeHtml(await marked.parse(doc || " "));
+        await invoke("apple_notes_sync", { title: `Fawn: ${name}`, html });
+        if (my === this.token) status.textContent = "In Apple Notes";
+      } catch (err) {
+        if (my === this.token) { status.textContent = "Apple Notes: not copied"; status.title = String(err); }
+      }
+    };
+    const scheduleSync = () => { clearTimeout(syncTimer); syncTimer = window.setTimeout(syncNow, 2500); };
+    let saveTimer = 0;
+    const save = (next: string) => {
+      doc = next;
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => invoke("write_note", { root, text: doc }), 400);
+      scheduleSync();
+    };
+
+    const render = async () => {
+      this.view?.destroy();
+      this.view = null;
+      holder.replaceChildren();
+      seg.replaceChildren(...(["read", "write"] as const).map((m) => {
+        const b = document.createElement("button");
+        b.textContent = m === "read" ? "Read" : "Write";
+        b.classList.toggle("on", m === mode);
+        b.onclick = () => { if (mode !== m) { mode = m; void render(); } };
+        return b;
+      }));
+      if (mode === "read") {
+        const { marked } = await import("marked");
+        const div = document.createElement("div");
+        div.className = "md notes-read";
+        div.innerHTML = doc.trim() ? await safeHtml(await marked.parse(doc)) : "";
+        if (!doc.trim()) {
+          const empty = document.createElement("p");
+          empty.className = "notes-empty";
+          empty.textContent = "No notes yet. Choose Write to start: tasks, decisions, links, anything about this project.";
+          div.appendChild(empty);
+        }
+        // Task list boxes are live: ticking one rewrites "- [ ]" to "- [x]" in the note.
+        const lines = doc.split("\n");
+        const taskLines = lines.map((l, i) => (/^\s*[-*+] \[[ xX]\]/.test(l) ? i : -1)).filter((i) => i >= 0);
+        div.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((box, k) => {
+          box.disabled = false;
+          box.onchange = () => {
+            const i = taskLines[k];
+            if (i === undefined) return;
+            lines[i] = lines[i].replace(/\[[ xX]\]/, box.checked ? "[x]" : "[ ]");
+            save(lines.join("\n"));
+          };
+        });
+        neuterLinks(div, (url) => invoke("open_url", { url }));
+        holder.appendChild(div);
+        return;
+      }
+      const { markdown } = await import("@codemirror/lang-markdown");
+      if (my !== this.token) return;
+      this.view = new EditorView({
+        parent: holder,
+        state: EditorState.create({
+          doc,
+          extensions: [
+            highlightSpecialChars(), drawSelection(), EditorView.lineWrapping, PANEL_THEME, NOTES_THEME,
+            syntaxHighlighting(highlight), markdown(), search({ top: true }), keymap.of(searchKeymap),
+            EditorView.updateListener.of((u) => { if (u.docChanged) save(u.state.doc.toString()); }),
+            EditorView.contentAttributes.of({ "aria-label": "Project notes", spellcheck: "true" }),
+          ],
+        }),
+      });
+      this.view.dispatch({ selection: { anchor: this.view.state.doc.length } });
+      this.view.focus();
+    };
+
+    bar.append(seg,
+      btn("Type Path for Claude", "Types the notes file path into the terminal, so Claude or Codex can read it", () => this.onTypePath(file)),
+      btn("Show in Finder", "Show the notes file", () => invoke("reveal_in_finder", { path: file })),
+      status);
+    await render();
+    if (settings.appleNotes && doc.trim()) scheduleSync();
   }
+  onTypePath: (path: string) => void = () => {};
   notesFile = "";
   private blobUrl = "";
 
   async show(path: string, changed = false, keepMode = false, line = 0) {
     const my = ++this.token;
+    this.editedPath = null;
     const name = path.split("/").pop() ?? path;
     if (!keepMode && path !== this.path) this.mode = "default";
     this.changed = changed;
@@ -218,7 +307,7 @@ export class Preview {
       if (my !== this.token) return;
       this.reset();
       if (!diff.trim()) return this.msg("No changes since the last commit.");
-      return this.code(diff, "x.diff", my);
+      return this.code(diff, "x.diff", my, 0, false);
     }
 
     if (SHEET.test(name) || DOC.test(name)) {
@@ -259,7 +348,8 @@ export class Preview {
       this.blobUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
       const f = document.createElement("iframe");
       f.src = this.blobUrl;
-      return this.body.appendChild(f);
+      this.body.append(this.pdfBar(path), f);
+      return;
     }
 
     let data: FileContent;
@@ -286,10 +376,73 @@ export class Preview {
       return this.body.appendChild(div);
     }
 
-    return this.code(data.content, name, my, line);
+    return this.code(data.content, name, my, line, !data.truncated);
   }
 
-  private async code(text: string, name: string, my: number, line = 0) {
+  /** Page tools above a PDF. Each asks for pages like "1-3, 5", then reloads the file. */
+  private pdfBar(path: string) {
+    const bar = document.createElement("div");
+    bar.className = "web-bar pdf-bar";
+    const count = document.createElement("span");
+    count.className = "pdf-count";
+    bar.appendChild(count);
+    import("./pdftools").then((t) => t.pageCount(path)).then((n) => (count.textContent = `${n} page${n === 1 ? "" : "s"}`)).catch(() => {});
+    const reload = () => this.show(path, this.changed, true);
+    const fail = (err: unknown) => message(String(err instanceof Error ? err.message : err), { title: "PDF", kind: "error" });
+    const withPages = (title: string, hint: string, run: (pages: number[]) => Promise<unknown>) => async () => {
+      const t = await import("./pdftools");
+      const n = await t.pageCount(path);
+      const { openPrompt } = await import("./palette");
+      openPrompt({
+        placeholder: `Pages, e.g. 1-3, 5 (this file has ${n})`,
+        hint, multiline: false, value: n === 1 ? "1" : "",
+        onSubmit: async (v) => {
+          const pages = t.parsePages(v, n);
+          if (!pages) return message(`“${v}” is not a page list for a ${n}-page file. Use numbers and ranges like 1-3, 5.`, { title, kind: "error" });
+          try { await run(pages); } catch (err) { fail(err); }
+        },
+        onClose: () => {},
+      });
+    };
+    const tools: [string, () => void][] = [
+      ["Rotate", withPages("Rotate", "Turns these pages 90° clockwise. The original is backed up.", async (p) => { await (await import("./pdftools")).rotate(path, p, 90); reload(); })],
+      ["Delete Pages", withPages("Delete pages", "Removes these pages. The original is backed up.", async (p) => { await (await import("./pdftools")).remove(path, p); reload(); })],
+      ["Extract Pages", withPages("Extract pages", "Copies these pages into a new PDF next to this one.", async (p) => { const out = await (await import("./pdftools")).extract(path, p); this.onCreated(out); })],
+      ["Add PDFs…", async () => { try { if (await (await import("./pdftools")).mergeInto(path)) reload(); } catch (err) { fail(err); } }],
+    ];
+    for (const [label, run] of tools) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = run;
+      bar.appendChild(b);
+    }
+    return bar;
+  }
+  /** Called with a newly written file (e.g. extracted pages) so the tree can show it. */
+  onCreated: (path: string) => void = () => {};
+
+  /** Unsaved edits in the code editor: ask before they are thrown away. */
+  private editedPath: string | null = null;
+  async confirmLeave(): Promise<boolean> {
+    if (!this.editedPath || !this.view) return true;
+    const name = this.editedPath.split("/").pop();
+    const save = await ask(`Save your changes to ${name}?`, { title: "Unsaved changes", kind: "warning", okLabel: "Save", cancelLabel: "Discard" });
+    if (save) await this.saveCode();
+    this.editedPath = null;
+    return true;
+  }
+
+  private async saveCode() {
+    if (!this.view || !this.editedPath) return;
+    const path = this.editedPath;
+    const bytes = new TextEncoder().encode(this.view.state.doc.toString());
+    await invoke("write_bytes", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+    this.editedPath = null;
+    this.nameEl.textContent = path.split("/").pop() ?? path;
+    this.nameEl.classList.remove("edited");
+  }
+
+  private async code(text: string, name: string, my: number, line = 0, editable = false) {
     const desc = LanguageDescription.matchFilename(languages, name);
     const lang = desc ? await desc.load().catch(() => null) : null;
     if (my !== this.token) return;
@@ -301,7 +454,21 @@ export class Preview {
           lineNumbers(), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
           search({ top: true }), keymap.of(searchKeymap),
           EditorView.lineWrapping, PANEL_THEME, syntaxHighlighting(highlight),
-          EditorState.readOnly.of(true), ...(lang ? [lang] : []),
+          ...(lang ? [lang] : []),
+          ...(editable ? [
+            history(), indentOnInput(), bracketMatching(), closeBrackets(),
+            keymap.of([
+              { key: "Mod-s", preventDefault: true, run: () => { void this.saveCode(); return true; } },
+              ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
+            ]),
+            EditorView.updateListener.of((u) => {
+              if (!u.docChanged || this.editedPath === this.path) return;
+              this.editedPath = this.path;
+              this.nameEl.textContent = "● " + name;
+              this.nameEl.classList.add("edited");
+              this.nameEl.title = "Edited. ⌘S saves.";
+            }),
+          ] : [EditorState.readOnly.of(true)]),
         ],
       }),
     });

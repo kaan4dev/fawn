@@ -1,6 +1,8 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
+import { SerializeAddon } from "@xterm/addon-serialize";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { settings, onSettings } from "./settings";
 import { smartJoin, Row } from "./copy";
@@ -31,6 +33,7 @@ export interface Tab {
   term: Terminal;
   fit: FitAddon;
   search: SearchAddon;
+  serial: SerializeAddon;
   /** Last local web address this terminal printed (a dev server), for the web preview. */
   url: string | null;
   el: HTMLDivElement;
@@ -168,8 +171,27 @@ export class Tabs {
 
     let saved: Saved | null = null;
     try { saved = JSON.parse(localStorage.getItem(STORE) ?? "null"); } catch { /* ignore */ }
+    let restore = settings.restoreSession === "always";
+    if (saved?.ws?.length && settings.restoreSession === "ask") {
+      const terms = saved.ws.reduce((n, w) => n + w.tabs.length, 0);
+      const agents = saved.ws.reduce((n, w) => n + w.tabs.filter((t) => t.launched === "claude" || t.launched === "codex").length, 0);
+      restore = await ask(
+        `${saved.ws.length} project${saved.ws.length === 1 ? "" : "s"} and ${terms} terminal${terms === 1 ? "" : "s"}${agents ? `, ${agents} with Claude or Codex continuing their conversation` : ""}, with the files you had open.`,
+        { title: "Restore your last session?", kind: "info", okLabel: "Restore", cancelLabel: "Start Fresh" });
+    }
+    if (saved?.ws?.length && !restore) {
+      // Start fresh but keep the projects: one plain terminal in the project you were in.
+      for (const s of saved.ws) { s.tabs = []; }
+    }
+    if (restore) {
+      try {
+        const history: Record<string, string[]> = JSON.parse((await invoke<string>("read_state", { name: "scrollback" })) || "{}");
+        this.history = history;
+      } catch { /* no saved scrollback */ }
+    }
     if (saved?.ws?.length) {
-      for (const s of saved.ws) {
+      for (const [wi, s] of saved.ws.entries()) {
+        this.pendingHistory = [...(this.history[String(wi)] ?? [])];
         const ws = this.addWorkspace(s.name === "Genel" ? "Home" : s.name, s.root, false);
         ws.expanded = new Set(s.expanded ?? []);
         ws.commands = s.commands ?? [];
@@ -183,6 +205,7 @@ export class Tabs {
         const last = order[s.active] ?? order[0];
         if (last) ws.mru = [last, ...order.filter((t) => t !== last)];
       }
+      this.pendingHistory = [];
       this.switchWs(this.workspaces[saved.active] ?? this.workspaces[0]);
       // The first restored tab was activated before its saved preview was applied.
       if (this.active) this.onSwitch(this.active);
@@ -190,6 +213,22 @@ export class Tabs {
       const ws = this.addWorkspace("Home", homeDir, false);
       await this.open(homeDir, null, true, ws);
     }
+  }
+
+  private history: Record<string, string[]> = {};
+  private pendingHistory: string[] = [];
+
+  /** Save terminal scrollback (last lines of each terminal) for the next launch. */
+  async persist() {
+    this.save();
+    const out: Record<string, string[]> = {};
+    this.workspaces.forEach((ws, wi) => {
+      out[String(wi)] = this.wsTabs(ws).map((t) => {
+        try { return t.serial.serialize({ scrollback: 2000, excludeAltBuffer: true, excludeModes: true }); }
+        catch { return ""; }
+      });
+    });
+    await invoke("write_state", { name: "scrollback", text: JSON.stringify(out) }).catch(() => {});
   }
 
   // ---------- projects ----------
@@ -249,20 +288,26 @@ export class Tabs {
     });
     const fit = new FitAddon();
     const search = new SearchAddon();
+    const serial = new SerializeAddon();
     term.loadAddon(fit);
     term.loadAddon(search);
+    term.loadAddon(serial);
     search.onDidChangeResults(({ resultIndex, resultCount }) => this.onSearchResults(tab, resultIndex, resultCount));
     term.open(el);
     fit.fit();
 
     const dir = cwd ?? (this.active?.ws === ws ? this.active.cwd : ws.root);
     const tab: Tab = {
-      key: this.nextKey++, ptyId: -1, ws, term, fit, search, url: null, el,
+      key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
       launched: launch, lastOutput: 0, unseen: false, burstStart: 0,
       previewPath: null, name: null,
     };
 
+    if (this.pendingHistory.length) {
+      const past = this.pendingHistory.shift();
+      if (past) term.write(past + "\r\n\x1b[2m── restored from your last session ──\x1b[0m\r\n");
+    }
     const chan = new Channel<string>();
     chan.onmessage = (data) => {
       term.write(data);
@@ -693,7 +738,7 @@ export class Tabs {
 /** Shortcuts the app owns; xterm must not swallow them. */
 export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
-  if (e.metaKey && e.shiftKey && ["c", "n"].includes(e.key.toLowerCase())) return true; // raw copy, notes
+  if (e.metaKey && e.shiftKey && ["c", "n", "m"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide preview
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");
   if (e.ctrlKey && e.key === "Tab") return true;

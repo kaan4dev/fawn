@@ -23,12 +23,17 @@ const tree = new FileTree($("files"));
 // The preview (CodeMirror and friends) loads on first use, so launching stays light.
 let previewMod: Preview | null = null;
 let previewLoading: Promise<Preview> | null = null;
-const loadPreview = () => (previewLoading ??= import("./preview").then((m) => (previewMod = new m.Preview(
-  $("preview-body"), $("preview-name"), $("pv-mode"), ["pv-insert", "pv-reveal", "pv-open"].map((id) => $(id))))));
+const loadPreview = () => (previewLoading ??= import("./preview").then((m) => {
+  previewMod = new m.Preview($("preview-body"), $("preview-name"), $("pv-mode"), ["pv-insert", "pv-reveal", "pv-open"].map((id) => $(id)));
+  previewMod.onCreated = (p) => { void tree.reload(true); previewOpen(p); };
+  previewMod.onTypePath = (p) => tabs.insert(quotePath(p) + " ");
+  return previewMod;
+}));
 const preview = {
   get path() { return previewMod?.path ?? null; },
   get isChanged() { return previewMod?.isChanged ?? false; },
   clear() { previewMod?.clear(); },
+  confirmLeave: () => previewMod ? previewMod.confirmLeave() : Promise.resolve(true),
   show: (...a: Parameters<Preview["show"]>) => void loadPreview().then((p) => p.show(...a)),
   showUrl: (url: string) => void loadPreview().then((p) => p.showUrl(url)),
   showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
@@ -306,7 +311,8 @@ async function addProject() {
 }
 
 // ---------- preview: only on screen while a file is open ----------
-function showPreview(path: string | null) {
+async function showPreview(path: string | null) {
+  if (path !== preview.path && !(await preview.confirmLeave())) return;
   app.classList.toggle("no-preview", !path);
   tree.select(path);
   if (path === preview.path) return;
@@ -333,6 +339,7 @@ tabs.onFileLink = (path, line) => previewOpen(path, line);
 const openNotes = () => previewOpen("notes:" + tabs.activeWs.root);
 
 function closePreview() {
+  toggleWide(false);
   if (tabs.active) tabs.active.previewPath = null;
   showPreview(null);
   tabs.save();
@@ -469,9 +476,34 @@ tree.onContext = async (_e, p, dir) => {
   { text: "Type Path in Terminal", action: () => tabs.insert(quotePath(p) + " ") },
   { text: "Copy Path", action: () => navigator.clipboard.writeText(p) },
   ...(convItems.length ? [null, { text: "Convert To", items: convItems }] : []),
-  ...(dir ? [null, { text: "New Terminal Here", action: () => tabs.open(p) }, { text: "Add as Project", action: () => tabs.addWorkspace(basename(p), p) }] : []),
+  ...(dir ? [null, { text: "New Spreadsheet", action: () => newFile(p, "xlsx") }, { text: "New Document", action: () => newFile(p, "docx") }, { text: "New Note (Markdown)", action: () => newFile(p, "md") },
+    null, { text: "New Terminal Here", action: () => tabs.open(p) }, { text: "Add as Project", action: () => tabs.addWorkspace(basename(p), p) }] : []),
   ]);
 };
+/** Create an empty spreadsheet, Word document or Markdown file and open it. */
+async function newFile(dir: string, kind: "xlsx" | "docx" | "md") {
+  try {
+    const name = { xlsx: "Untitled", docx: "Untitled", md: "Untitled" }[kind];
+    const target = await invoke<string>("unique_path", { path: `${dir}/${name}.${kind}`, ext: kind });
+    let data: Uint8Array;
+    if (kind === "xlsx") {
+      const ExcelJS = (await import("exceljs")).default;
+      const wb = new ExcelJS.Workbook();
+      wb.addWorksheet("Sheet1");
+      data = new Uint8Array(await wb.xlsx.writeBuffer());
+    } else if (kind === "docx") {
+      const d = await import("docx");
+      data = new Uint8Array(await (await d.Packer.toBlob(new d.Document({ sections: [{ children: [new d.Paragraph("")] }] }))).arrayBuffer());
+    } else data = new TextEncoder().encode("# Notes\n\n");
+    const { writeBytes } = await import("./office");
+    await writeBytes(target, data);
+    await tree.reload(true);
+    previewOpen(target);
+  } catch (err) {
+    message(`The file could not be created: ${err}`, { title: "Could not create file", kind: "error" });
+  }
+}
+
 async function convertFile(p: string, to: string) {
   try {
     const { convert } = await import("./convert");
@@ -487,6 +519,12 @@ $("pv-insert").onclick = () => preview.path && tabs.insert(quotePath(preview.pat
 $("pv-reveal").onclick = () => preview.path && invoke("reveal_in_finder", { path: preview.path });
 $("pv-open").onclick = () => preview.path && invoke("open_external", { path: preview.path });
 $("pv-close").onclick = closePreview;
+function toggleWide(force?: boolean) {
+  app.classList.toggle("wide-preview", force);
+  $("pv-wide").classList.toggle("on", app.classList.contains("wide-preview"));
+  requestAnimationFrame(() => tabs.layout());
+}
+$("pv-wide").onclick = () => toggleWide();
 // Esc closes the preview, but never while typing in a terminal (vim, Claude... need Esc).
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || app.classList.contains("no-preview")) return;
@@ -578,6 +616,9 @@ function askBothPrompt() {
 // ---------- keyboard ----------
 addEventListener("keydown", (e) => {
   if (renaming || palette.isOpen() || !isAppShortcut(e)) return;
+  // Inside an editor (spreadsheet, document, code, notes) its own ⌘B/⌘F/⌘C… win; only navigation stays global.
+  if ((e.target as HTMLElement).closest?.(".grid-root, .doc-edit, .cm-editor, .office")
+      && !(/^Digit[1-9]$/.test(e.code) || ["t", "w", "j", "p", "o", ",", "m", "n"].includes(e.key.toLowerCase()) || (e.ctrlKey && e.key === "Tab"))) return;
   e.preventDefault();
   e.stopPropagation();
   if (e.ctrlKey && e.key === "Tab") return tabs.cycle(e.shiftKey);
@@ -592,6 +633,7 @@ addEventListener("keydown", (e) => {
     case "f": return openSearch();
     case "c": tabs.rawCopy = true; return void document.execCommand("copy");
     case "n": return openNotes();
+    case "m": return toggleWide();
     case "t": return void (e.shiftKey ? tabs.reopen() : tabs.open());
     case "w": return tabs.active && void closeTab(tabs.active);
     case "j": return tabs.toggleAI();
@@ -748,11 +790,17 @@ async function confirmQuit(): Promise<boolean> {
   return ask(`${busy.length} terminal${busy.length === 1 ? " is" : "s are"} still running: ${names}. Quitting stops ${busy.length === 1 ? "it" : "them"}.`,
     { title: "Quit Fawn?", kind: "warning", okLabel: "Quit", cancelLabel: "Cancel" });
 }
-listen("quit-requested", async () => { if (await confirmQuit()) invoke("quit_app"); });
-getCurrentWindow().onCloseRequested(async (e) => {
-  e.preventDefault();
-  if (await confirmQuit()) invoke("quit_app");
-});
+async function quit() {
+  if (!(await confirmQuit())) return;
+  await preview.confirmLeave();
+  await tabs.persist();
+  invoke("quit_app");
+}
+listen("quit-requested", quit);
+getCurrentWindow().onCloseRequested(async (e) => { e.preventDefault(); await quit(); });
+// Also keep a recent copy in case Fawn is ever closed without a chance to save.
+setInterval(() => { if (!document.hidden) void tabs.persist(); }, 120000);
+addEventListener("blur", () => void tabs.persist());
 
 // ---------- updates: check GitHub releases once at launch ----------
 async function checkForUpdate(manual = false) {
@@ -763,6 +811,7 @@ async function checkForUpdate(manual = false) {
     const go = await ask(`Fawn ${update.version} is available. You have ${update.currentVersion}.${update.body ? "\n\n" + update.body.slice(0, 600) : ""}`,
       { title: "Update Fawn?", kind: "info", okLabel: "Install and Restart", cancelLabel: "Later" });
     if (!go || !(await confirmQuit())) return;
+    await tabs.persist();
     await update.downloadAndInstall();
     await relaunch();
   } catch (err) {

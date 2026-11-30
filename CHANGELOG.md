@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+- A real spreadsheet editor: fonts, sizes, bold, italic, underline, strikethrough, text and fill colours, alignment, wrapping, borders, merged cells, number formats (₺, $, €, percent, dates like 15.03.2023), more or fewer decimals.
+- Formulas with hundreds of functions (SUM, IF, VLOOKUP, XLOOKUP, ROUND, dates, text…), recalculated as you type, with a formula bar. Click cells while typing a formula to insert references.
+- Select ranges by dragging or with ⇧ and the arrows, ⌘-arrows jump to the edge of the data. Copy and paste with Excel and Google Sheets, or within Fawn keeping formulas and formatting.
+- Sum, average and count of the selection, find in sheet, sort, freeze panes, insert and delete rows and columns, resize and auto-fit columns, add and rename sheets, undo and redo.
+- Only the visible cells are drawn, so large sheets stay fast. Formatting and formulas survive saving.
+- Code files are now editable in the preview: ⌘S saves, Fawn asks before discarding unsaved changes.
+- PDF page tools: rotate, delete and extract pages, and add other PDFs at the end.
+- New Spreadsheet, New Document and New Note on any folder.
+- Notes: read and write modes, tick tasks directly, type the notes path for Claude, and a copy of every project's notes in Apple Notes (folder "Fawn").
+- Sessions: quitting saves everything, including terminal scrollback. On launch Fawn asks whether to restore your projects, terminals, open files and Claude and Codex conversations. Choose "always" or "never" in Settings.
+- The preview can take the whole window (⌘⇧M) for spreadsheets, documents and PDFs.
+
 ## 0.2.0
 
 - Excel and CSV: view, edit and save. Word: faithful view, and editing for text, headings, lists and tables. Originals are backed up before saving.

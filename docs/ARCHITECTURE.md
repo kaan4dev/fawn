@@ -28,7 +28,10 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `tabs.ts` | The model. `Workspace` (a project) and `Tab` (a terminal). Creates xterm.js terminals, streams PTY output, detects Claude/Codex, split view, MRU switching, "agent finished" detection, persistence. |
 | `explorer.ts` | The file tree: lazy folder loading, expand state per project, git markers. |
 | `preview.ts` | The right panel: code (CodeMirror, read-only), Markdown, images, PDF, media, git diffs, web pages, notes. Loaded on first use. |
-| `office.ts` | Spreadsheet grid editor and Word view/edit. ExcelJS, docx-preview, Mammoth and docx are imported only when such a file opens. |
+| `office.ts` | Word view/edit and the entry point for spreadsheets. docx-preview, Mammoth and docx are imported only when such a file opens. |
+| `grid.ts` | The spreadsheet editor: virtualised grid over an ExcelJS workbook, formulas via fast-formula-parser, formatting toolbar, undo, clipboard. |
+| `gridlib.ts` | Pure spreadsheet helpers (references, number formats, theme colours). Unit tested. |
+| `pdftools.ts` | PDF page tools on pdf-lib: rotate, delete, extract, merge. |
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
 | `palette.ts` | The floating box for ⌘P, ⌘O, ⌘⇧Enter and saving commands, plus fuzzy matching. |
 | `copy.ts` | Smart copy: rejoins lines that terminal UIs hard-wrap and removes their margin. Pure and unit tested. |
@@ -49,7 +52,8 @@ Terminal output goes through a Tauri `Channel<String>`. The reader thread decode
 | Projects, terminals, open folders, saved commands | `localStorage` key `fawn.state.v2` |
 | Preferences | `localStorage` key `fawn.settings.v1` |
 | Skip-permission choice per agent | `localStorage` keys `fawn.yolo.claude`, `fawn.yolo.codex` |
-| Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` |
+| Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` (optionally mirrored to Apple Notes via `notes.rs`) |
+| Terminal scrollback for session restore | `~/Library/Application Support/dev.kaan4.fawn/state/scrollback.json` |
 | Backups made before saving an edited file | `~/Library/Application Support/dev.kaan4.fawn/backups/` |
 
 On launch, terminals reopen in their last folders. Claude and Codex terminals continue their last conversation.

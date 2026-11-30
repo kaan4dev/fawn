@@ -1,7 +1,7 @@
 {
   "name": "fawn",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A light macOS terminal for working across projects with Claude Code and Codex",
   "license": "MIT",
   "repository": {
@@ -21,6 +21,8 @@
     "check": "tsc --noEmit && vitest run"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",
@@ -35,6 +37,7 @@
     "@tauri-apps/plugin-updater": "^2.14.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
@@ -42,8 +45,10 @@
     "docx-preview": "^0.4.1",
     "dompurify": "^3.5.0",
     "exceljs": "^4.4.0",
+    "fast-formula-parser": "^1.0.19",
     "mammoth": "^1.13.0",
-    "marked": "^18.3.0"
+    "marked": "^18.3.0",
+    "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

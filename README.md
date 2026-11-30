@@ -46,9 +46,12 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 **Files**
 - Project file tree with git markers for changed files. The preview shows exactly what changed.
 - Quiet code preview with search, rendered Markdown, images, PDFs, audio and video.
-- Excel and CSV: view and edit cells, then save. Word: faithful view, and editing for text, headings, lists and tables.
+- A spreadsheet editor that can replace Excel for everyday work: fonts, colours, borders, merged cells, number formats in ₺, $ and €, hundreds of formulas, sorting, freezing, copy and paste with Excel and Google Sheets, sum and average of the selection. Large sheets stay fast.
+- Word: faithful view, and editing for text, headings, lists and tables. Code files: edit and save with ⌘S.
+- PDF: view, rotate, delete and extract pages, combine PDFs.
 - Right-click any file to convert it: Markdown to Word, HTML or text; Word to Markdown; CSV, Excel and JSON into each other; images between PNG, JPEG, HEIC, TIFF and more.
-- Notes for each project, saved as you type.
+- Notes for each project, saved as you type, with tasks you can tick. They are copied to Apple Notes (folder "Fawn") so you have them on your phone.
+- Quit any time: Fawn saves everything, including what was on each terminal, and offers to restore it next time.
 - ⌘O finds any file by name. ⌥-click a file to type its path into the terminal.
 
 **Terminal**
@@ -70,6 +73,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘O | Find a file |
 | ⌘F | Find in terminal |
 | ⌘⇧N | Project notes |
+| ⌘⇧M | Preview uses the whole window |
 | ⌘K | Clear terminal |
 | ⌘+, ⌘−, ⌘0 | Text size |
 | ⌘B | Show or hide the sidebar |
@@ -78,7 +82,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 
 ## Privacy
 
-Fawn makes one kind of network request: on launch it asks GitHub whether a newer release exists. Notes are stored only on your Mac, in `~/Library/Application Support/dev.kaan4.fawn`. Nothing is collected or sent anywhere else.
+Fawn makes one kind of network request: on launch it asks GitHub whether a newer release exists. Notes and your saved session are stored on your Mac, in `~/Library/Application Support/dev.kaan4.fawn`. If you keep "Copy project notes to Apple Notes" on, notes also go to Apple Notes and, through it, to your iCloud. Nothing is collected or sent anywhere else.
 
 ## Build from source
 

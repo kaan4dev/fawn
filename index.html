@@ -63,6 +63,7 @@
           <button id="pv-insert" class="tool" title="Type this path into the terminal (⌥-click a file does the same)"><i data-icon="insert"></i></button>
           <button id="pv-reveal" class="tool" title="Show in Finder"><i data-icon="reveal"></i></button>
           <button id="pv-open" class="tool" title="Open in default app"><i data-icon="open"></i></button>
+          <button id="pv-wide" class="tool" title="Use the whole window (⌘⇧M)"><i data-icon="expand"></i></button>
           <button id="pv-close" class="tool" title="Close preview (Esc)"><i data-icon="close"></i></button>
         </div>
         <div id="preview-body"></div>
@@ -96,11 +97,19 @@
           <label class="check"><input name="notifications" type="checkbox" /> Notify me when an agent finishes in the background</label>
         </fieldset>
         <fieldset>
+          <legend>Notes</legend>
+          <label class="check"><input name="appleNotes" type="checkbox" /> Copy project notes to Apple Notes</label>
+          <p class="help">Each project's notes appear in Apple Notes in a folder named Fawn, and from there on your iPhone. Edit them in Fawn; changes in Apple Notes are not copied back.</p>
+        </fieldset>
+        <fieldset>
           <legend>Preview</legend>
           <label>Code font size <input name="previewFontSize" type="number" min="9" max="24" /></label>
         </fieldset>
         <fieldset>
           <legend>App</legend>
+          <label>When Fawn opens
+            <select name="restoreSession"><option value="ask">Ask to restore the last session</option><option value="always">Restore the last session</option><option value="never">Start with one terminal</option></select>
+          </label>
           <label class="check"><input name="confirmQuit" type="checkbox" /> Ask before quitting while something is running</label>
           <p class="help">Fawn <span id="about-version"></span>. Source and releases: <a href="#" id="about-link">github.com/kaan4dev/fawn</a></p>
         </fieldset>

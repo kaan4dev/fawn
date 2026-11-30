@@ -181,6 +181,32 @@ pub fn write_note(app: tauri::AppHandle, root: String, text: String) -> Result<(
     std::fs::write(note_file(&app, &root)?, text).map_err(|e| e.to_string())
 }
 
+fn state_file(app: &tauri::AppHandle, name: &str) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    if name.is_empty() || name.len() > 40 || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err("Bad state name.".into());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("state");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("{name}.json")))
+}
+
+/// Session data too large for localStorage (terminal scrollback), in Fawn's data folder.
+#[tauri::command]
+pub fn write_state(app: tauri::AppHandle, name: String, text: String) -> Result<(), String> {
+    if text.len() > 40 * 1024 * 1024 {
+        return Err("Session is too large to save.".into());
+    }
+    let f = state_file(&app, &name)?;
+    let tmp = f.with_extension("tmp");
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &f)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn read_state(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    Ok(std::fs::read_to_string(state_file(&app, &name)?).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

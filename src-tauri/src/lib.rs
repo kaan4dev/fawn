@@ -1,6 +1,7 @@
 mod convert;
 mod fs;
 mod git;
+mod notes;
 mod pty;
 mod servers;
 mod sessions;
@@ -113,9 +114,12 @@ pub fn run() {
             fs::write_bytes,
             fs::read_note,
             fs::write_note,
+            fs::write_state,
+            fs::read_state,
             convert::unique_path,
             convert::native_targets,
             convert::convert_native,
+            notes::apple_notes_sync,
             servers::listening_servers,
             servers::stop_server,
             sessions::agent_sessions,
