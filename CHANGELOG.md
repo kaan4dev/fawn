@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Images open again in every folder: PNG, JPEG, SVG, GIF, WebP, HEIC, TIFF, BMP, ICO, AVIF.
+- Almost any other file previews through macOS Quick Look: Pages, Keynote, Numbers, PowerPoint, Photoshop, fonts, 3D models and more.
+- Rich text and older documents (RTF, DOC, ODT) show as formatted text; zip and tar archives list their contents; property lists show as XML.
+- More audio formats: Opus, AIFF, CAF.
+
 ## 0.3.1
 
 - ⌘⌫ deletes the whole line in the terminal, ⌥⌫ the previous word. ⌘← and ⌘→ jump to the start and end of the line, ⌥← and ⌥→ move by word.

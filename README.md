@@ -45,7 +45,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 
 **Files**
 - Project file tree with git markers for changed files. The preview shows exactly what changed.
-- Quiet code preview with search, rendered Markdown, images, PDFs, audio and video.
+- Preview almost any file: code with search, rendered Markdown, images (including SVG and HEIC), PDFs, audio and video, RTF and older Word files, archive contents, and everything else Quick Look can show, from Keynote to fonts.
 - A spreadsheet editor that can replace Excel for everyday work: fonts, colours, borders, merged cells, number formats in ₺, $ and €, hundreds of formulas, sorting, freezing, copy and paste with Excel and Google Sheets, sum and average of the selection. Large sheets stay fast.
 - Word: faithful view, and editing for text, headings, lists and tables. Code files: edit and save with ⌘S.
 - PDF: view, rotate, delete and extract pages, combine PDFs.

@@ -76,9 +76,16 @@ const PANEL_THEME = EditorView.theme({
 
 type FileContent = { kind: "text"; content: string; truncated: boolean } | { kind: "binary"; size: number };
 
-const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|avif|tiff?)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|icns|heic|heif|avif|tiff?)$/i;
+const IMAGE_TYPE: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
+  bmp: "image/bmp", ico: "image/x-icon", icns: "image/icns", heic: "image/heic", heif: "image/heif", avif: "image/avif", tif: "image/tiff", tiff: "image/tiff",
+};
+const RICH = /\.(rtf|rtfd|doc|odt|wordml|webarchive)$/i;
+const ARCHIVE = /\.(zip|jar|apk|ipa|whl|tar|tgz|tbz2?|txz|gz|bz2|xz)$/i;
+const PLIST = /\.plist$/i;
 const VIDEO = /\.(mp4|mov|m4v|webm)$/i;
-const AUDIO = /\.(mp3|wav|m4a|aac|flac|ogg)$/i;
+const AUDIO = /\.(mp3|wav|m4a|aac|flac|ogg|oga|opus|aiff?|caf)$/i;
 const PDF = /\.pdf$/i;
 const MD = /\.(md|markdown|mdx)$/i;
 
@@ -325,10 +332,16 @@ export class Preview {
 
     const src = () => convertFileSrc(path);
     if (IMAGE.test(name)) {
+      // Read the bytes ourselves: works for any folder, and an SVG inside <img> can never run script.
+      const buf = await invoke<ArrayBuffer>("read_bytes", { path }).catch(() => null);
+      if (my !== this.token) return;
       this.reset();
+      if (!buf) return this.quickLook(path, my);
+      const ext = name.split(".").pop()!.toLowerCase();
       const img = document.createElement("img");
-      img.src = src();
-      img.onerror = () => { if (my === this.token) { this.reset(); this.msg("This image format can’t be previewed. Open it in its default app."); } };
+      img.src = this.blob(new Blob([buf], { type: IMAGE_TYPE[ext] ?? "application/octet-stream" }));
+      img.onerror = () => { if (my === this.token) { this.reset(); void this.quickLook(path, my); } };
+      img.onload = () => { if (my === this.token) this.nameEl.title = `${path}\n${img.naturalWidth} × ${img.naturalHeight}`; };
       return this.body.appendChild(img);
     }
     if (VIDEO.test(name) || AUDIO.test(name)) {
@@ -352,13 +365,41 @@ export class Preview {
       return;
     }
 
+    if (RICH.test(name)) {
+      const html = await invoke<string>("rich_html", { path }).catch(() => null);
+      if (my !== this.token) return;
+      this.reset();
+      if (html === null) return this.quickLook(path, my);
+      const div = document.createElement("div");
+      div.className = "md rich";
+      div.innerHTML = await safeHtml(html.replace(/<head>[\s\S]*?<\/head>/i, ""));
+      neuterLinks(div, (url) => invoke("open_url", { url }));
+      return this.body.appendChild(div);
+    }
+    if (ARCHIVE.test(name) && !/\.(gz|bz2|xz)$/i.test(name.replace(/\.tar\.(gz|bz2|xz)$/i, ".tgz"))) {
+      const files = await invoke<string[]>("archive_list", { path }).catch(() => null);
+      if (my !== this.token) return;
+      this.reset();
+      if (!files) return this.quickLook(path, my);
+      const n = document.createElement("div");
+      n.className = "note";
+      n.textContent = `${files.length >= 5000 ? "5000+" : files.length} item${files.length === 1 ? "" : "s"} in this archive. Open it in Finder to extract.`;
+      return this.code(files.join("\n"), "list.txt", my).then(() => this.body.prepend(n));
+    }
+    if (PLIST.test(name)) {
+      const xml = await invoke<string>("plist_text", { path }).catch(() => null);
+      if (my !== this.token) return;
+      this.reset();
+      if (xml !== null) return this.code(xml, "x.xml", my);
+    }
+
     let data: FileContent;
     try { data = await invoke<FileContent>("read_text", { path }); }
     catch (e) { if (my === this.token) { this.reset(); this.msg(String(e)); } return; }
     if (my !== this.token) return;
     this.reset();
 
-    if (data.kind === "binary") return this.msg(`Binary file, ${humanSize(data.size)}. Open it in its default app to view it.`);
+    if (data.kind === "binary") return this.quickLook(path, my, data.size);
     if (data.truncated) {
       const n = document.createElement("div");
       n.className = "note";
@@ -420,6 +461,28 @@ export class Preview {
   }
   /** Called with a newly written file (e.g. extracted pages) so the tree can show it. */
   onCreated: (path: string) => void = () => {};
+
+  private blobs: string[] = [];
+  private blob(b: Blob) {
+    this.blobs.forEach((u) => URL.revokeObjectURL(u));
+    const u = URL.createObjectURL(b);
+    this.blobs = [u];
+    return u;
+  }
+
+  /** Anything else: the same picture Finder shows when you press Space. */
+  private async quickLook(path: string, my: number, size?: number) {
+    const png = await invoke<ArrayBuffer>("quicklook", { path }).catch(() => null);
+    if (my !== this.token) return;
+    this.reset();
+    if (!png) return this.msg(`No preview for this kind of file${size ? ` (${humanSize(size)})` : ""}. Open it in its default app with the ↗ button.`);
+    const n = document.createElement("div");
+    n.className = "note";
+    n.textContent = "Quick Look preview. Open it in its default app to edit.";
+    const img = document.createElement("img");
+    img.src = this.blob(new Blob([png], { type: "image/png" }));
+    this.body.append(n, img);
+  }
 
   /** Unsaved edits in the code editor: ask before they are thrown away. */
   private editedPath: string | null = null;

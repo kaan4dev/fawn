@@ -3,6 +3,7 @@ mod fs;
 mod git;
 mod notes;
 mod pty;
+mod quicklook;
 mod servers;
 mod sessions;
 
@@ -120,6 +121,10 @@ pub fn run() {
             convert::native_targets,
             convert::convert_native,
             notes::apple_notes_sync,
+            quicklook::quicklook,
+            quicklook::archive_list,
+            quicklook::rich_html,
+            quicklook::plist_text,
             servers::listening_servers,
             servers::stop_server,
             sessions::agent_sessions,

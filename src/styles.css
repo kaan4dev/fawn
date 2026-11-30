@@ -472,3 +472,7 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .notes-read li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.2em; }
 .notes-read input[type="checkbox"] { accent-color: #f5b94a; margin-right: 6px; transform: translateY(1px); }
 .notes-empty { color: var(--faint); }
+
+#preview-body img { image-rendering: auto; background: repeating-conic-gradient(#2a2b30 0% 25%, #232428 0% 50%) 50% / 16px 16px; }
+.md.rich { background: #fbfaf8; color: #1d1d1f; max-width: none; min-height: 100%; }
+.md.rich a { color: #2a5bd7; }
