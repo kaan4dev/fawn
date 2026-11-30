@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#17181b">
+<title>Fawn</title>
+<style>
+  :root { --ink:#17181b; --panel:#1f2024; --raise:#2a2b30; --text:#e7e5e1; --muted:#9a9893; --faint:#66645f; --hair:rgba(255,255,255,.08); --signal:#f5b94a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--ink); color: var(--text); font: 16px/1.4 -apple-system, system-ui, sans-serif; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 18px 8px; }
+  header h1 { font-size: 22px; margin: 0; flex: 1; letter-spacing: -.01em; }
+  header .state { font-size: 13px; color: var(--muted); }
+  button { font: inherit; color: inherit; background: var(--raise); border: 0; border-radius: 10px; padding: 9px 14px; }
+  button:active { opacity: .7; }
+  .back { background: none; padding: 6px 0; color: var(--muted); }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 18px 6px; }
+  .term { display: flex; align-items: center; gap: 12px; margin: 0 12px; padding: 13px 12px; border-radius: 12px; }
+  .term:active { background: var(--panel); }
+  .term + .term { border-top: 1px solid var(--hair); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.busy { background: var(--muted); animation: b 1.4s infinite; }
+  .dot.ready { background: var(--signal); box-shadow: 0 0 0 4px rgba(245,185,74,.18); }
+  @keyframes b { 50% { opacity: .25; } }
+  .name { flex: 1; min-width: 0; }
+  .name b { display: block; font-weight: 600; }
+  .name small { display: block; color: var(--faint); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { font-size: 12px; color: var(--muted); }
+  #detail { display: none; flex-direction: column; height: 100dvh; }
+  #detail.on { display: flex; }
+  #list.off { display: none; }
+  .dhead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--hair); }
+  .dhead .title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  pre { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #d3d0ca; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; }
+  .chips button { font: 13px ui-monospace, Menlo, monospace; padding: 7px 11px; white-space: nowrap; flex: none; }
+  .keys { display: flex; gap: 6px; padding: 8px 12px 0; }
+  .keys button { flex: 1; font-size: 14px; padding: 8px 0; }
+  .compose { display: flex; gap: 8px; padding: 8px 12px 12px; align-items: flex-end; }
+  textarea { flex: 1; resize: none; min-height: 44px; max-height: 140px; background: var(--panel); color: var(--text); border: 1px solid var(--hair); border-radius: 12px; padding: 11px 12px; font: 16px -apple-system, sans-serif; outline: none; }
+  .send { background: var(--text); color: var(--ink); font-weight: 600; }
+  .msg { margin: 40px 24px; color: var(--muted); text-align: center; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="list">
+  <header><h1>Fawn</h1><span class="state" id="state">Connecting…</span></header>
+  <div id="projects"></div>
+</div>
+<div id="detail">
+  <div class="dhead"><button class="back" id="back">‹ Back</button><span class="title" id="dtitle"></span><span class="dot" id="ddot"></span></div>
+  <pre id="tail"></pre>
+  <div class="chips" id="chips"></div>
+  <div class="keys">
+    <button data-key="enter">Enter</button><button data-key="esc">Esc</button><button data-key="up">↑</button><button data-key="ctrl-c">Stop ⌃C</button>
+  </div>
+  <div class="compose"><textarea id="text" rows="1" placeholder="Message or command"></textarea><button class="send" id="send">Send</button></div>
+</div>
+<script>
+  // The pairing token arrives in the link's #fragment (never sent to a server log) and stays on this phone.
+  if (location.hash.length > 10) { localStorage.setItem("fawn-token", location.hash.slice(1)); history.replaceState(null, "", "/"); }
+  const token = localStorage.getItem("fawn-token") || "";
+  const $ = (id) => document.getElementById(id);
+  let current = null, timer = 0, state = null;
+
+  async function api(action, body = {}) {
+    const r = await fetch("/api", { method: "POST", headers: { "X-Fawn-Token": token, "Content-Type": "application/json" }, body: JSON.stringify({ action, body }) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || "Fawn is not reachable.");
+    return data;
+  }
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+  async function refreshList() {
+    try {
+      state = await api("state");
+      $("state").textContent = "Connected";
+      const box = $("projects");
+      box.replaceChildren();
+      for (const p of state.projects) {
+        box.appendChild(el("h2", "", p.name));
+        for (const t of p.terminals) {
+          const row = el("div", "term");
+          row.append(el("span", "dot " + (t.status || "")), Object.assign(el("div", "name"), {}), el("span", "tag", t.queue || ""));
+          row.children[1].append(el("b", "", t.title), el("small", "", t.cwd));
+          row.onclick = () => open(t.key, p);
+          box.appendChild(row);
+        }
+      }
+      if (!state.projects.length) box.appendChild(el("p", "msg", "No terminals are open in Fawn."));
+    } catch (e) {
+      $("state").textContent = "";
+      $("projects").replaceChildren(el("p", "msg", token ? e.message : "Open the link from Fawn: Settings › Phone, then scan the code."));
+    }
+  }
+
+  function open(key, project) {
+    current = { key, project };
+    $("list").classList.add("off");
+    $("detail").classList.add("on");
+    $("chips").replaceChildren(...(project.commands || []).map((c) => { const b = el("button", "", c); b.onclick = () => api("command", { key, cmd: c }).then(tail); return b; }));
+    tail();
+    clearInterval(timer);
+    timer = setInterval(tail, 2000);
+  }
+
+  async function tail() {
+    if (!current) return;
+    try {
+      const d = await api("tail", { key: current.key });
+      $("dtitle").textContent = d.title;
+      $("ddot").className = "dot " + (d.status || "");
+      const pre = $("tail");
+      const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+      pre.textContent = d.lines.join("\n");
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
+    } catch (e) { $("tail").textContent = e.message; }
+  }
+
+  $("back").onclick = () => { current = null; clearInterval(timer); $("detail").classList.remove("on"); $("list").classList.remove("off"); refreshList(); };
+  $("send").onclick = async () => {
+    const text = $("text").value;
+    if (!text.trim() || !current) return;
+    await api("send", { key: current.key, text, enter: true }).catch((e) => alert(e.message));
+    $("text").value = "";
+    setTimeout(tail, 400);
+  };
+  document.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => current && api("key", { key: current.key, name: b.dataset.key }).then(() => setTimeout(tail, 300))));
+  $("text").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; });
+
+  refreshList();
+  setInterval(() => { if (!current) refreshList(); }, 4000);
+</script>
+</body>
+</html>

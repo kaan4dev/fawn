@@ -17,6 +17,8 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 │ git.rs  status, diff, remote web URL                               │
 │ servers.rs  listening ports (lsof)   sessions.rs  past AI chats    │
 │ convert.rs  sips / textutil          lib.rs  menu, plugins         │
+│ secrets.rs  Keychain   search.rs  ⌘⇧F   attach.rs  clipboard, shots │
+│ newproject.rs  wizard  remote/  phone control server + phone page  │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -79,6 +81,10 @@ The webview can write into terminals, which means any script running in it can r
 - Saving writes to a temporary file and renames it, after backing up the original.
 - Secrets go from the Keychain (`secrets.rs`, Security framework) straight into a terminal's environment in `pty.rs`; they never reach the webview, a file or a command line. The PTY reader masks their values in output.
 - The environment Fawn was started with is cleaned of other tools' session variables (Claude Code, VS Code, iTerm, tmux) before a shell starts.
+
+## Phone control
+
+`remote/mod.rs` runs a small HTTP server (tiny_http) on port 47110 when turned on. It serves `remote/phone.html` and relays authenticated `POST /api` requests to the webview as a `remote-request` event; `main.ts` answers with `remote_respond`. The allowed actions are fixed: `state`, `tail`, `send`, `key`, `command`.
 
 ## Releases and updates
 

@@ -30,7 +30,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 ## What you get
 
 **Projects and terminals**
-- Add a folder as a project; switch with ⌘1–9. Each project remembers its terminals, open folders and preview.
+- Add a folder as a project, or create a new one laid out like your existing projects (agent commands, hooks, skills, module folders), and switch with ⌘1–9. Each project remembers its terminals, open folders and preview.
 - As many terminals per project as you like. Rename, reorder by dragging, move one to another project, reopen a closed one with ⌘⇧T.
 - Split view (⌘D) puts two terminals side by side.
 - Quick commands per project: one click types `/park`, `/clear` or `npm test` into the current terminal and presses Enter; ⌥⌘1–9 does it from the keyboard. ⌥-click runs one in a new terminal instead.
@@ -41,6 +41,10 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Search everywhere (⌘⇧F): every terminal, every project's notes, the project's files and all past conversations.
 - Review changes (⌘⇧G): diffs, stage, discard, commit and push without leaving Fawn.
 
+**From your phone**
+- Turn on phone control in Settings and scan the code: your iPhone shows every terminal and what it printed, and you can send Claude a message, a quick command, Enter or ⌃C. It works on your own Wi-Fi, needs no account and is off until you turn it on.
+- Get an iMessage when an agent finishes, with the files it changed.
+
 **Secrets**
 - Each project's passwords and keys live in the macOS Keychain and reach its terminals as environment variables. Agents can use `$DB_PASSWORD` without ever seeing the value; if it shows up on screen, Fawn masks it.
 
@@ -48,6 +52,9 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Every project has its own Claude and Codex. ⌘J switches between them.
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
+- A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight.
+- When an agent finishes, Fawn lists the files that run changed.
+- ⌘⇧2 hands the agent a screenshot of part of the screen; pasting an image or dropping files types their paths.
 - A prompt library (⌘;) keeps your best instructions, with `{{placeholders}}` filled in when you use them.
 - A running agent breathes; a finished one turns amber in the sidebar and the project tabs. In the background, you get a notification.
 - Both start without permission prompts by default. Turn that off per agent in Settings.
@@ -83,6 +90,8 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘⇧F | Search everywhere |
 | ⌘⇧G | Review changes |
 | ⌘; | Prompt library |
+| ⌘⇧L | Task queue |
+| ⌘⇧2 | Screenshot to the agent |
 | ⌘O | Find a file |
 | ⌘F | Find in terminal |
 | ⌘⇧N | Project notes |
@@ -97,7 +106,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 
 ## Privacy
 
-Fawn makes one kind of network request: on launch it asks GitHub whether a newer release exists. Notes and your saved session are stored on your Mac, in `~/Library/Application Support/dev.kaan4.fawn`. If you keep "Copy project notes to Apple Notes" on, notes also go to Apple Notes and, through it, to your iCloud. Nothing is collected or sent anywhere else.
+Fawn makes one kind of network request: on launch it asks GitHub whether a newer release exists. If you turn on phone control, Fawn also listens on port 47110 of your local network for your paired phone. Notes and your saved session are stored on your Mac, in `~/Library/Application Support/dev.kaan4.fawn`. If you keep "Copy project notes to Apple Notes" on, notes also go to Apple Notes and, through it, to your iCloud. Nothing is collected or sent anywhere else.
 
 ## Build from source
 

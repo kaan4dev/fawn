@@ -12,6 +12,8 @@ import { listen } from "@tauri-apps/api/event";
 export type Kind = "shell" | "claude" | "codex";
 
 
+export interface Queue { items: string[]; done: number; running: boolean }
+
 export interface Workspace {
   id: number;
   name: string;
@@ -49,6 +51,12 @@ export interface Tab {
   unseen: boolean;
   /** When the current burst of output started; used to tell "an agent finished". */
   burstStart: number;
+  /** Wall-clock start of that burst, to find the files the run touched. */
+  burstWall: number;
+  /** Files the agent's last run changed. */
+  lastRun: { at: number; files: string[] } | null;
+  /** Prompts sent one after another, each when the agent finishes the previous one. */
+  queue: Queue | null;
   previewPath: string | null;
   /** Name the user gave the tab; null means "derive it". */
   name: string | null;
@@ -56,7 +64,7 @@ export interface Tab {
 
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
 
-interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null }
+interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null }
 interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; secrets?: string[] }[] }
 
 const THEME = {
@@ -210,7 +218,7 @@ export class Tabs {
   /** Fired when the active tab changes, so the explorer/preview can swap state. */
   onSwitch: (t: Tab) => void = () => {};
   /** An agent produced output for a while and then went quiet: it is done or waiting. */
-  onFinished: (t: Tab) => void = () => {};
+  onFinished: (t: Tab, files: string[], queueDone: boolean) => void = () => {};
 
   constructor(private host: HTMLElement) {
     onSettings(() => this.applySettings());
@@ -257,6 +265,7 @@ export class Tabs {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
           t.previewPath = st.previewPath ?? null;
           t.name = st.name ?? null;
+          if (st.queue?.items?.length) t.queue = { ...st.queue, running: false }; // never auto-resume a queue
         }
         // Put the saved "last used" tab of each project back in front of its MRU.
         const order = this.wsTabs(ws);
@@ -358,7 +367,7 @@ export class Tabs {
     const tab: Tab = {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
-      launched: launch, lastOutput: 0, unseen: false, burstStart: 0,
+      launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, queue: null,
       previewPath: null, name: null,
     };
 
@@ -370,7 +379,7 @@ export class Tabs {
     chan.onmessage = (data) => {
       term.write(data);
       const now = performance.now();
-      if (now - tab.lastOutput > 1500) tab.burstStart = now;
+      if (now - tab.lastOutput > 1500) { tab.burstStart = now; tab.burstWall = Date.now(); }
       tab.lastOutput = now;
       if (tab !== this.active) tab.unseen = true;
       const m = data.match(LOCAL_URL);
@@ -386,6 +395,13 @@ export class Tabs {
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
       if (isAppShortcut(e)) return false;
+      // ⌘C / ⌘V / ⌘A handled here, so macOS never plays its "nothing handled this key" sound.
+      if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) {
+        const k = e.key.toLowerCase();
+        if (k === "c") { e.preventDefault(); this.copy(tab, false); return false; }
+        if (k === "v") { e.preventDefault(); void this.pasteInto(tab); return false; }
+        if (k === "a") { e.preventDefault(); term.selectAll(); return false; }
+      }
       // macOS text editing keys, the way Terminal and iTerm map them for shells and TUIs.
       const seq = macEditKey(e);
       if (seq) { invoke("pty_write", { id: tab.ptyId, data: seq }); e.preventDefault(); return false; }
@@ -471,6 +487,60 @@ export class Tabs {
   }
   /** Set by ⌘⇧C: copy exactly what is on screen once. */
   rawCopy = false;
+
+  /** Copy the terminal selection (smart-joined unless `raw`). Nothing selected: nothing happens, quietly. */
+  copy(t: Tab | null = this.active, raw = false) {
+    if (!t?.term.hasSelection()) return;
+    const text = settings.smartCopy && !raw ? smartSelection(t.term) : t.term.getSelection();
+    void invoke("clipboard_write", { text });
+  }
+
+  /** Paste text, or an image from the clipboard as a file path the agent can open. */
+  async pasteInto(t: Tab) {
+    const clip = await invoke<{ text: string; image: boolean }>("clipboard_read");
+    if (clip.text) return t.term.paste(clip.text);
+    if (clip.image) {
+      try {
+        const path = await invoke<string>("clipboard_image");
+        invoke("pty_write", { id: t.ptyId, data: quotePath(path) + " " });
+      } catch { /* nothing usable on the clipboard */ }
+    }
+  }
+
+  /** Let the user select part of the screen and hand the picture to the current terminal. */
+  async screenshotTo(t: Tab | null = this.active) {
+    if (!t) return;
+    const path = await invoke<string | null>("screenshot").catch(() => null);
+    if (path) { invoke("pty_write", { id: t.ptyId, data: quotePath(path) + " " }); t.term.focus(); }
+  }
+
+  /** Start (or resume) a tab's queue: sends the next prompt now if the agent is idle. */
+  startQueue(t: Tab) {
+    const q = t.queue;
+    if (!q || q.done >= q.items.length) return;
+    q.running = true;
+    const idle = performance.now() - t.lastOutput > 2500;
+    if (idle) this.sendPrompt(t, q.items[q.done]);
+    this.save();
+    this.onChange();
+  }
+
+  /** An agent finished: note what it changed, move its queue on, then tell the app. */
+  private async finish(t: Tab) {
+    const since = t.burstWall - 1500;
+    const files = since > 0 ? await invoke<string[]>("files_changed_since", { root: t.ws.root, since }).catch(() => []) : [];
+    t.lastRun = { at: Date.now(), files };
+    let queueDone = false;
+    const q = t.queue;
+    if (q?.running) {
+      q.done++;
+      if (q.done < q.items.length) this.sendPrompt(t, q.items[q.done]);
+      else { q.running = false; queueDone = true; }
+      this.save();
+    }
+    this.onFinished(t, files, queueDone);
+    this.onChange();
+  }
   onLink: (url: string, external: boolean) => void = () => {};
   onSearchResults: (t: Tab, index: number, count: number) => void = () => {};
   onFileLink: (path: string, line: number) => void = () => {};
@@ -794,7 +864,7 @@ export class Tabs {
       if (!t.burstStart || this.effectiveKind(t) === "shell") continue;
       const quiet = now - t.lastOutput;
       if (quiet > 3000) {
-        if (t.lastOutput - t.burstStart > 4000) this.onFinished(t);
+        if (t.lastOutput - t.burstStart > 4000) void this.finish(t);
         t.burstStart = 0;
       }
     }
@@ -817,7 +887,7 @@ export class Tabs {
         return {
           name: ws.name, root: ws.root,
           active: Math.max(0, list.indexOf(ws.mru[0])),
-          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name })),
+          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue })),
           expanded: [...ws.expanded],
           commands: ws.commands,
           secrets: ws.secrets,
@@ -851,7 +921,8 @@ export function macEditKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "altKey" |
 export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
-  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search everywhere, git
+  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue
+  if (e.metaKey && e.shiftKey && e.code === "Digit2") return true; // screenshot to the agent
   if (e.metaKey && e.key === ";") return true; // prompt library
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");

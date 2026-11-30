@@ -1,9 +1,12 @@
+mod attach;
 mod convert;
 mod fs;
 mod git;
+mod newproject;
 mod notes;
 mod pty;
 mod quicklook;
+mod remote;
 mod search;
 mod secrets;
 mod servers;
@@ -41,6 +44,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(pty::Ptys::default())
+        .manage(remote::Remote::default())
         // Custom menu: keeps Edit (copy/paste needs it in a webview) but drops the
         // default Cmd+W "Close Window" so Cmd+W can close a terminal tab instead.
         .menu(|app| {
@@ -119,11 +123,23 @@ pub fn run() {
             fs::write_note,
             fs::write_state,
             fs::read_state,
+            attach::clipboard_read,
+            attach::clipboard_write,
+            attach::clipboard_image,
+            attach::screenshot,
+            attach::files_changed_since,
+            attach::send_imessage,
+            newproject::project_create,
             convert::unique_path,
             convert::native_targets,
             convert::convert_native,
             notes::apple_notes_sync,
             quicklook::quicklook,
+            remote::remote_start,
+            remote::remote_stop,
+            remote::remote_info,
+            remote::remote_reset,
+            remote::remote_respond,
             search::search_files,
             search::search_chats,
             secrets::secret_set,

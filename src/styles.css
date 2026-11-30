@@ -67,7 +67,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 #proj-path { display: block; max-width: 100%; margin-top: 2px; font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 #proj-path:hover { color: var(--muted); }
 
-#launchers { display: flex; gap: 4px; padding: 0 10px 10px; }
+
 .launch {
   flex: 1; height: 28px; min-width: 0;
   display: flex; align-items: center; justify-content: center; gap: 6px;
@@ -520,3 +520,36 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .secrets .sform input { flex: 1; min-width: 0; background: var(--ink); color: var(--text); border: 1px solid rgba(255,255,255,.1); border-radius: 6px; padding: 5px 8px; font: 12px var(--mono); outline: none; }
 .secrets .slist { margin-top: 12px; border-top: 1px solid var(--hair); padding-top: 8px; }
 .secrets .shint { color: var(--signal); }
+
+/* launchers: agents on one row, tools on the next */
+#launchers { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; }
+#launchers .agents { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#launchers .agents .launch { flex: none; }
+#launchers .tools { display: flex; justify-content: space-between; }
+#launchers .tools .tool { width: 30px; height: 26px; }
+.term-row.queued .tkey { color: var(--signal); }
+
+/* task queue */
+.queue .qlist { margin: 10px 0; padding-left: 22px; line-height: 1.6; }
+.queue .qlist li { white-space: pre-wrap; padding: 3px 0; color: var(--muted); }
+.queue .qlist li.done { color: var(--faint); text-decoration: line-through; }
+.queue .qlist li.now { color: var(--text); font-weight: 500; }
+.queue .qlist li.now::marker { color: var(--signal); }
+.queue .qstatus { color: var(--signal); font-size: 12px; }
+.queue .qinput { margin: 12px 0 8px; }
+
+/* new project wizard */
+.wizard .wform { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+.wizard .wfield { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.wizard .wfield input, .wizard .wfield select { background: var(--ink); color: var(--text); border: 1px solid rgba(255,255,255,.1); border-radius: 6px; padding: 6px 9px; font: 13px var(--sans); outline: none; }
+.wizard .wpath { text-align: left; font-family: var(--mono); font-size: 12px; }
+.wizard .wcheck { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.wizard .wcheck input { accent-color: #f5b94a; }
+.pbtn.link { background: none; color: var(--muted); padding: 0; font: 12px var(--mono); text-align: left; }
+.pbtn.link:hover { color: var(--text); text-decoration: underline; }
+
+#remote-box .remote-qr { width: 168px; height: 168px; padding: 8px; background: #fff; border-radius: 10px; margin: 6px 0; }
+#remote-box .remote-qr svg { width: 100%; height: 100%; display: block; }
+#remote-box .remote-actions { display: flex; gap: 8px; }
+#remote-box button { font-size: 12px; padding: 5px 12px; border-radius: 6px; color: var(--text); background: #34353b; }
+#remote-box button.primary { background: #e7e5e1; color: #18191c; font-weight: 600; }

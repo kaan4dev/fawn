@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- Phone control: turn it on in Settings, scan the code with your iPhone and you can see every terminal, read what it printed, send a message or a quick command, press Enter, Esc or ⌃C, all from the phone on the same Wi-Fi. Off by default; protected by a pairing key kept in the Keychain, rate limited, and refuses requests from other web sites.
+- iMessage when an agent finishes, with the files it changed, sent from your own Messages app.
+- Task queue (⌘⇧L): line up prompts for an agent; each one is sent when the previous one is done. The terminal shows its progress, like 2/5.
+- What changed: when an agent finishes, the notification and the project overview list the files that run touched, one click from their diff.
+- Screenshot to the agent (⌘⇧2): select part of the screen and its path is typed into the terminal. Pasting an image (⌘V) does the same, and dropping files types their paths.
+- New project (+ in the project bar): a folder laid out like an existing project, with its Claude commands, hooks, skills and Codex setup, CLAUDE.md and AGENTS.md written for the new project, module folders with for-claude/CLAUDE.md, history.md and archive, plus git and a Python environment if you like. Credentials and data are never copied.
+- No more alert sound when copying in the terminal: ⌘C, ⌘V and ⌘A are handled by Fawn itself.
+- The sidebar launchers no longer overlap: Claude and Codex on one row, tools on the next.
+
 ## 0.4.0
 
 - Secrets: keep each project's passwords and keys in the macOS Keychain (key button in the sidebar). New terminals of the project get them as environment variables, so scripts and agents use `$DB_PASSWORD` without the value being in a file or in the chat. Values that appear on screen are masked. Import from a `.env` or `credentials.md` file, then move that file to the Trash.

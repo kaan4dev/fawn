@@ -17,12 +17,18 @@
           <div id="proj-sub"><button id="proj-path" title="Show in Finder"></button><span id="proj-branch" title="Git branch"></span></div>
         </header>
         <div id="launchers" role="group" aria-label="Open in this project">
-          <button id="btn-claude" class="launch" title="Go to Claude in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="claude"></i><span>Claude</span></button>
-          <button id="btn-codex" class="launch" title="Go to Codex in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="codex"></i><span>Codex</span></button>
-          <button id="btn-term" class="launch icon-only" title="New terminal (⌘T)"><i data-icon="plus"></i></button>
-          <button id="btn-history" class="launch icon-only" title="Past Claude and Codex conversations in this project"><i data-icon="history"></i></button>
-          <button id="btn-notes" class="launch icon-only" title="Project notes (⌘⇧N)"><i data-icon="notes"></i></button>
-          <button id="btn-secrets" class="launch icon-only" title="Project secrets in the Keychain"><i data-icon="key"></i></button>
+          <div class="agents">
+            <button id="btn-claude" class="launch" title="Go to Claude in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="claude"></i><span>Claude</span></button>
+            <button id="btn-codex" class="launch" title="Go to Codex in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="codex"></i><span>Codex</span></button>
+          </div>
+          <div class="tools">
+            <button id="btn-term" class="tool" title="New terminal (⌘T)"><i data-icon="plus"></i></button>
+            <button id="btn-shot" class="tool" title="Screenshot to the agent: select part of the screen, its path is typed into the terminal (⌘⇧2)"><i data-icon="camera"></i></button>
+            <button id="btn-queue" class="tool" title="Task queue for this terminal (⌘⇧L)"><i data-icon="queue"></i></button>
+            <button id="btn-history" class="tool" title="Past Claude and Codex conversations in this project"><i data-icon="history"></i></button>
+            <button id="btn-notes" class="tool" title="Project notes (⌘⇧N)"><i data-icon="notes"></i></button>
+            <button id="btn-secrets" class="tool" title="Project secrets in the Keychain"><i data-icon="key"></i></button>
+          </div>
         </div>
         <ul id="terms" aria-label="Terminals"></ul>
         <div id="servers" class="hidden" aria-label="Servers running in this project"></div>
@@ -97,11 +103,19 @@
           <label class="check"><input name="yoloClaude" type="checkbox" /> Start Claude without permission prompts</label>
           <label class="check"><input name="yoloCodex" type="checkbox" /> Start Codex without approvals or sandbox</label>
           <label class="check"><input name="notifications" type="checkbox" /> Notify me when an agent finishes in the background</label>
+          <label class="check"><input name="phoneNotify" type="checkbox" /> Also send me an iMessage</label>
+          <label>Your phone or Apple ID <input name="phone" placeholder="+90 5xx xxx xx xx" spellcheck="false" /></label>
+          <p class="help">Fawn sends the message from this Mac's Messages app to you. <a href="#" id="phone-test">Send a test message</a></p>
         </fieldset>
         <fieldset>
           <legend>Notes</legend>
           <label class="check"><input name="appleNotes" type="checkbox" /> Copy project notes to Apple Notes</label>
           <p class="help">Each project's notes appear in Apple Notes in a folder named Fawn, and from there on your iPhone. Edit them in Fawn; changes in Apple Notes are not copied back.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Phone</legend>
+          <p class="help">See your terminals on your phone and type into them, over this Wi-Fi network. Anyone with the link can type into your terminals, so only pair your own phone and only use it on networks you trust.</p>
+          <div id="remote-box"></div>
         </fieldset>
         <fieldset>
           <legend>Preview</legend>

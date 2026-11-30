@@ -11,6 +11,7 @@ import { parsePrompts, fillPrompt, promptVars, openTasks } from "./promptlib";
 
 interface Deps {
   tabs: Tabs;
+  addProject: (root: string) => void;
   showCustom: (key: string, title: string, tip: string, build: (host: HTMLElement, alive: () => boolean) => void | Promise<void>) => void;
   showTextEditor: (key: string, title: string, tip: string, text: string, onSave: (t: string) => void) => void;
   open: (target: string, line?: number) => void;
@@ -69,6 +70,23 @@ export function createPanels(d: Deps) {
         g.appendChild(el("p", "", parts.join(", ") + "."));
         if (git.last_subject) g.appendChild(el("p", "odim", `Last commit: ${git.last_subject}${git.last_time ? `, ${d.ago(git.last_time * 1000)}` : ""}`));
         if (git.changed && settings.gitPanel) g.appendChild(button("Review changes", () => review(ws)));
+      }
+
+      const runs = tabs.wsTabs(ws).filter((t) => t.lastRun && t.lastRun.files.length);
+      if (runs.length) {
+        const r = section(host, "What the last runs changed");
+        for (const t of runs) {
+          const run = t.lastRun!;
+          r.appendChild(el("p", "odim", `${tabs.title(t)}, ${d.ago(run.at)}: ${run.files.length} file${run.files.length === 1 ? "" : "s"}`));
+          for (const f of run.files.slice(0, 8)) {
+            const row = el("div", "orow");
+            const name = button(f.startsWith(ws.root + "/") ? f.slice(ws.root.length + 1) : pretty(f), () => d.open(f), "link");
+            row.appendChild(name);
+            r.appendChild(row);
+          }
+          if (run.files.length > 8) r.appendChild(el("p", "odim", `and ${run.files.length - 8} more`));
+        }
+        if (settings.gitPanel) r.appendChild(button("Review changes", () => review(ws)));
       }
 
       const tasks = openTasks(note[1]);
@@ -376,5 +394,115 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
-  return { overview, review, secrets, prompts, editPrompts, searchEverywhere };
+  // ------------------------------------------------------------------ task queue (⌘⇧L)
+
+  function queue(t: Tab | null = tabs.active) {
+    if (!t) return;
+    d.showCustom(`queue:${t.key}`, `Task queue for ${tabs.title(t)}`, "Each task is sent when the agent finishes the previous one", (host) => {
+      host.classList.add("queue");
+      const draw = () => {
+        host.replaceChildren();
+        host.appendChild(el("p", "odim", "Write the tasks below, separated by an empty line. Fawn sends the first one, waits until the agent has finished, then sends the next. Leave it running overnight and read the results in the morning."));
+        const q = t.queue;
+        if (q?.items.length) {
+          const ol = el("ol", "qlist");
+          q.items.forEach((item, i) => {
+            const li = el("li", i < q.done ? "done" : i === q.done && q.running ? "now" : "", item);
+            ol.appendChild(li);
+          });
+          host.appendChild(ol);
+          const status = q.done >= q.items.length ? "All tasks are done." : q.running ? `Working on task ${q.done + 1} of ${q.items.length}.` : `Paused before task ${q.done + 1} of ${q.items.length}.`;
+          host.appendChild(el("p", "qstatus", status));
+          const row = el("div", "ractions");
+          if (q.running) row.appendChild(button("Pause", () => { q.running = false; tabs.save(); draw(); }));
+          else if (q.done < q.items.length) row.appendChild(button(q.done ? "Resume" : "Start", () => { tabs.startQueue(t); draw(); }, "primary"));
+          row.appendChild(button("Clear", () => { t.queue = null; tabs.save(); draw(); }, "quiet"));
+          host.appendChild(row);
+        }
+        const area = el("textarea", "rmsg qinput");
+        area.rows = 8;
+        area.placeholder = "Add the failing tests for the ETL\n\nRun the dry run and fix what it reports\n\nUpdate history.md with what changed";
+        const add = button(q?.items.length ? "Add to Queue" : "Create Queue", () => {
+          const items = area.value.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+          if (!items.length) return;
+          if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(...items);
+          else t.queue = { items, done: 0, running: false };
+          tabs.save(); draw();
+        }, q?.items.length ? "" : "primary");
+        host.append(area, add);
+      };
+      draw();
+      redrawQueue = () => { if (host.isConnected) draw(); else redrawQueue = null; };
+    });
+  }
+  let redrawQueue: (() => void) | null = null;
+
+  // ------------------------------------------------------------------ new project
+
+  function newProject() {
+    d.showCustom("new-project:", "New project", "A folder laid out like your other projects", (host) => {
+      host.classList.add("wizard");
+      const form = el("form", "wform");
+      const field = (label: string, input: HTMLElement, help = "") => {
+        const l = el("label", "wfield");
+        l.append(el("span", "", label), input);
+        if (help) l.appendChild(el("small", "odim", help));
+        form.appendChild(l);
+      };
+      const name = el("input"); name.placeholder = "acme-holding"; name.required = true; name.spellcheck = false;
+      const desc = el("input"); desc.placeholder = "Acme HR analytics: SAP → ClickHouse → Tableau";
+      const parentBtn = button("", () => {}, "quiet wpath");
+      const current = tabs.activeWs.root;
+      let parent = current.slice(0, current.lastIndexOf("/")) || current;
+      const showParent = () => { parentBtn.textContent = pretty(parent); };
+      showParent();
+      parentBtn.type = "button";
+      parentBtn.onclick = async () => {
+        const f = await pickFile({ directory: true, defaultPath: parent, title: "Where to create the project" });
+        if (typeof f === "string") { parent = f; showParent(); }
+      };
+      const tpl = el("select");
+      tpl.appendChild(Object.assign(el("option", "", "Nothing, start plain"), { value: "" }));
+      for (const w of tabs.workspaces) tpl.appendChild(Object.assign(el("option", "", `Like ${w.name}`), { value: w.root }));
+      tpl.value = tabs.activeWs.root;
+      const areas = el("input"); areas.placeholder = "etl, dashboards, data-permissions"; areas.spellcheck = false;
+      const check = (label: string, on: boolean) => { const l = el("label", "wcheck"); const c = el("input"); c.type = "checkbox"; c.checked = on; l.append(c, el("span", "", label)); form.appendChild(l); return c; };
+      field("Name", name, "The folder name.");
+      field("What it is", desc, "One line. Goes into CLAUDE.md and AGENTS.md.");
+      field("Location", parentBtn);
+      field("Agent setup", tpl, "Copies .claude commands and hooks, skills, .codex and .gitignore. Never copies notes, data, archives or credentials.");
+      field("Modules", areas, "Comma separated. Each gets for-claude/CLAUDE.md, history.md and archive/.");
+      const git = check("Start a git repository", true);
+      const venv = check("Create a Python environment (.venv)", false);
+      const claude = check("Open Claude in the new project", true);
+      const go = el("button", "pbtn primary", "Create Project"); go.type = "submit";
+      const out = el("p", "odim");
+      form.append(go, out);
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        go.disabled = true; out.textContent = "Creating…";
+        try {
+          const root = await invoke<string>("project_create", { spec: {
+            parent, name: name.value.trim(), description: desc.value, template: tpl.value || null,
+            areas: areas.value.split(",").map((a) => a.trim()).filter(Boolean), git: git.checked, venv: venv.checked,
+          } });
+          d.addProject(root);
+          const ws = tabs.activeWs;
+          if (claude.checked) await tabs.goAI("claude", true, ws, "new");
+          secrets(ws);
+        } catch (err) {
+          out.textContent = String(err);
+          const made = String(err).match(/Created: (.+)$/);
+          if (made) d.addProject(made[1]);
+        } finally { go.disabled = false; }
+      };
+      host.appendChild(form);
+      name.focus();
+    });
+  }
+
+  /** Called on every model change; keeps an open queue panel up to date. */
+  const refresh = () => redrawQueue?.();
+
+  return { overview, review, secrets, prompts, editPrompts, searchEverywhere, queue, newProject, refresh };
 }

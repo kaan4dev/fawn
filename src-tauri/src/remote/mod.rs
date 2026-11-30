@@ -1,0 +1,196 @@
+//! Phone control. When turned on, a tiny web server on this Mac lets a phone on the same
+//! network see the terminals and type into them. Every request needs the pairing token.
+//! The webview answers the requests (it knows the terminals); this file only guards and relays.
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, State};
+
+pub const PORT: u16 = 47110;
+const PAGE: &str = include_str!("phone.html");
+
+/// Requests waiting for the webview's answer, by id.
+type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<(u16, String)>>>>;
+
+#[derive(Default)]
+pub struct Remote {
+    inner: Mutex<Option<Running>>,
+    pending: Pending,
+}
+
+struct Running {
+    server: Arc<tiny_http::Server>,
+    token: String,
+}
+
+#[derive(Serialize, Clone)]
+struct Ask { id: u64, action: String, body: String }
+
+#[derive(Serialize)]
+pub struct Info { on: bool, url: Option<String>, qr: Option<String> }
+
+fn random_token() -> String {
+    let mut buf = [0u8; 32];
+    let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf));
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Compare without leaking how many leading characters matched.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn lan_ip() -> Option<String> {
+    for iface in ["en0", "en1", "en2"] {
+        if let Ok(o) = std::process::Command::new("/usr/sbin/ipconfig").args(["getifaddr", iface]).output() {
+            let ip = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !ip.is_empty() { return Some(ip); }
+        }
+    }
+    None
+}
+
+fn qr_svg(text: &str) -> Option<String> {
+    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;
+    let n = qr.size();
+    let border = 2;
+    let mut d = String::new();
+    for y in 0..n { for x in 0..n { if qr.get_module(x, y) { d += &format!("M{},{}h1v1h-1z", x + border, y + border); } } }
+    Some(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {s} {s}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="{d}" fill="#000"/></svg>"##, s = n + border * 2))
+}
+
+/// Only plain IPs, localhost and *.local names: stops a web page elsewhere from reaching
+/// the server through a rebinding domain.
+fn host_ok(host: &str) -> bool {
+    let h = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+    h == "localhost" || h.ends_with(".local") || h.parse::<std::net::IpAddr>().is_ok() || h.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>().is_ok()
+}
+
+#[tauri::command]
+pub fn remote_info(state: State<'_, Remote>) -> Info {
+    let guard = state.inner.lock().unwrap();
+    match guard.as_ref() {
+        Some(r) => {
+            let url = lan_ip().map(|ip| format!("http://{ip}:{PORT}/#{}", r.token));
+            let qr = url.as_deref().and_then(qr_svg);
+            Info { on: true, url, qr }
+        }
+        None => Info { on: false, url: None, qr: None },
+    }
+}
+
+#[tauri::command]
+pub fn remote_stop(state: State<'_, Remote>) {
+    if let Some(r) = state.inner.lock().unwrap().take() {
+        r.server.unblock();
+    }
+}
+
+/// Turn phone control on with a fresh pairing token (any earlier link stops working).
+#[tauri::command]
+pub fn remote_start(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
+    remote_stop(state.clone());
+    let server = Arc::new(tiny_http::Server::http(("0.0.0.0", PORT)).map_err(|e| format!("Could not open port {PORT}: {e}"))?);
+    // The pairing survives restarts (kept in the Keychain) until the user resets it.
+    let token = match security_framework::passwords::get_generic_password("Fawn", "phone-pairing") {
+        Ok(t) if t.len() == 64 => String::from_utf8(t).unwrap_or_else(|_| random_token()),
+        _ => {
+            let t = random_token();
+            let _ = security_framework::passwords::set_generic_password("Fawn", "phone-pairing", t.as_bytes());
+            t
+        }
+    };
+    *state.inner.lock().unwrap() = Some(Running { server: server.clone(), token: token.clone() });
+    let pending = state.pending.clone();
+    std::thread::spawn(move || serve(app, server, token, pending));
+    Ok(remote_info(state))
+}
+
+/// Forget the pairing: phones paired before stop working. Restarts with a new link if on.
+#[tauri::command]
+pub fn remote_reset(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
+    let _ = security_framework::passwords::delete_generic_password("Fawn", "phone-pairing");
+    let was_on = state.inner.lock().unwrap().is_some();
+    if was_on { remote_start(app, state) } else { Ok(remote_info(state)) }
+}
+
+/// The webview's answer to a relayed request.
+#[tauri::command]
+pub fn remote_respond(state: State<'_, Remote>, id: u64, status: u16, body: String) {
+    if let Some(tx) = state.pending.lock().unwrap().remove(&id) {
+        let _ = tx.send((status, body));
+    }
+}
+
+#[derive(Deserialize)]
+struct Req { action: String, #[serde(default)] body: serde_json::Value }
+
+fn serve(app: AppHandle, server: Arc<tiny_http::Server>, token: String, pending: Pending) {
+    let mut next_id = 1u64;
+    let mut failures: Vec<Instant> = vec![];
+    for mut req in server.incoming_requests() {
+        let json = |status: u16, body: String| tiny_http::Response::from_string(body).with_status_code(status)
+            .with_header("Content-Type: application/json".parse::<tiny_http::Header>().unwrap())
+            .with_header("Cache-Control: no-store".parse::<tiny_http::Header>().unwrap());
+        let host = req.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str().to_string()).unwrap_or_default();
+        if !host_ok(&host) { let _ = req.respond(json(403, "{}".into())); continue; }
+        if req.url() == "/" || req.url().starts_with("/#") || req.url().starts_with("/?") {
+            let _ = req.respond(tiny_http::Response::from_string(PAGE)
+                .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap())
+                .with_header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse::<tiny_http::Header>().unwrap())
+                .with_header("Referrer-Policy: no-referrer".parse::<tiny_http::Header>().unwrap()));
+            continue;
+        }
+        // Lock out guessing: more than 20 bad tokens a minute stops answering for a minute.
+        failures.retain(|t| t.elapsed() < Duration::from_secs(60));
+        if failures.len() > 20 { let _ = req.respond(json(429, "{}".into())); continue; }
+        let auth = req.headers().iter().find(|h| h.field.equiv("X-Fawn-Token")).map(|h| h.value.as_str().to_string()).unwrap_or_default();
+        if req.url() != "/api" || req.method() != &tiny_http::Method::Post || !same(&auth, &token) {
+            failures.push(Instant::now());
+            let _ = req.respond(json(401, r#"{"error":"Pair again: scan the code in Fawn's Settings."}"#.into()));
+            continue;
+        }
+        let mut raw = String::new();
+        if req.as_reader().take(64 * 1024).read_to_string(&mut raw).is_err() { let _ = req.respond(json(400, "{}".into())); continue; }
+        let Ok(parsed) = serde_json::from_str::<Req>(&raw) else { let _ = req.respond(json(400, "{}".into())); continue; };
+        if !["state", "tail", "send", "key", "command"].contains(&parsed.action.as_str()) { let _ = req.respond(json(400, "{}".into())); continue; }
+        let id = next_id; next_id += 1;
+        let (tx, rx) = mpsc::channel();
+        pending.lock().unwrap().insert(id, tx);
+        let _ = app.emit("remote-request", Ask { id, action: parsed.action, body: parsed.body.to_string() });
+        let (status, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap_or((504, r#"{"error":"Fawn did not answer."}"#.into()));
+        pending.lock().unwrap().remove(&id);
+        let _ = req.respond(json(status, body));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts() {
+        assert!(host_ok("192.168.1.20:47110"));
+        assert!(host_ok("localhost:47110"));
+        assert!(host_ok("kaans-mac.local:47110"));
+        assert!(host_ok("[::1]:47110"));
+        assert!(!host_ok("evil.example.com:47110"));
+        assert!(!host_ok(""));
+    }
+
+    #[test]
+    fn tokens() {
+        let a = random_token();
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, random_token());
+        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+    }
+
+    #[test]
+    fn qr() {
+        assert!(qr_svg("http://10.0.0.2:47110/#abc").unwrap().starts_with("<svg"));
+    }
+}

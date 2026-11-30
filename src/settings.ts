@@ -22,6 +22,11 @@ export interface Settings {
   overviewOnSwitch: boolean;
   /** ⌘; opens saved prompts. */
   promptLibrary: boolean;
+  /** Your own phone number or Apple ID email; Fawn iMessages you when an agent finishes. */
+  phone: string;
+  phoneNotify: boolean;
+  /** Phone control server; started again on launch when on. */
+  remote: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -40,6 +45,9 @@ const DEFAULTS: Settings = {
   gitPanel: true,
   overviewOnSwitch: true,
   promptLibrary: true,
+  phone: "",
+  phoneNotify: false,
+  remote: false,
 };
 
 const KEY = "fawn.settings.v1";

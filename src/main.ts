@@ -50,6 +50,7 @@ function showPanelChrome(key: string) {
 }
 const panels = createPanels({
   tabs,
+  addProject: (root) => tabs.addWorkspace(basename(root), root),
   showCustom: (key, title, tip, build) => { showPanelChrome(key); void loadPreview().then((p) => p.showCustom(key, title, tip, build)); },
   showTextEditor: (key, title, tip, text, onSave) => { showPanelChrome(key); void loadPreview().then((p) => p.showTextEditor(key, title, tip, text, onSave)); },
   open: (target, line) => previewOpen(target, line ?? 0),
@@ -129,7 +130,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
 function renderTerminals() {
   const ws = tabs.activeWs;
   const list = tabs.wsTabs(ws);
-  const sig = [ws.id, ws.name, ws.root, ...list.map((t) => [t.key, tabs.title(t), tabs.effectiveKind(t), t.cwd, tabs.status(t), t === tabs.active].join(":"))].join("|");
+  const sig = [ws.id, ws.name, ws.root, ...list.map((t) => [t.key, tabs.title(t), tabs.effectiveKind(t), t.cwd, tabs.status(t), t === tabs.active, t.queue ? `${t.queue.done}/${t.queue.items.length}/${t.queue.running}` : ""].join(":"))].join("|");
   if (sig === lastTermSig) return;
   lastTermSig = sig;
 
@@ -157,7 +158,8 @@ function termRow(t: Tab, i: number): HTMLElement {
   // The path only earns its place once the terminal has left the project folder.
   if (t.cwd === t.ws.root) li.querySelector(".tpath")!.remove();
   else li.querySelector("bdi")!.textContent = tilde(t.cwd).replace(tilde(t.ws.root), "").replace(/^\//, "") || tilde(t.cwd);
-  li.querySelector(".tkey")!.textContent = i < 9 ? `⌃${i + 1}` : "";
+  li.querySelector(".tkey")!.textContent = t.queue?.items.length ? `${Math.min(t.queue.done, t.queue.items.length)}/${t.queue.items.length}` : i < 9 ? `⌃${i + 1}` : "";
+  if (t.queue?.running) li.classList.add("queued");
 
   li.onclick = (e) => {
     if (suppressClick) return;
@@ -171,6 +173,7 @@ function termRow(t: Tab, i: number): HTMLElement {
     popup([
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameTab(t, v)) },
       { text: "Duplicate", action: () => tabs.duplicate(t) },
+      { text: "Task Queue…", action: () => { tabs.activate(t); panels.queue(t); } },
       { text: "Split with Another Terminal", action: () => { tabs.activate(t); tabs.split(); } },
       ...(others.length ? [{ text: "Move to Project", items: others.map((w) => ({ text: w.name, action: () => tabs.moveToWs(t, w) })) }] : []),
       null,
@@ -343,6 +346,8 @@ async function showPreview(path: string | null) {
   else if (path.startsWith("git:")) panels.review(wsByRoot(path.slice(4)));
   else if (path.startsWith("secrets:")) panels.secrets(wsByRoot(path.slice(8)));
   else if (path === "prompts:") void panels.editPrompts();
+  else if (path.startsWith("queue:")) panels.queue(tabs.tabs.find((t) => `queue:${t.key}` === path) ?? tabs.active);
+  else if (path === "new-project:") panels.newProject();
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
   else preview.show(path, tree.git.has(path));
@@ -351,7 +356,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|overview:|git:|secrets:|prompts:)/.test(target)) {
+  if (line && !/^(https?:|notes:|overview:|git:|secrets:|prompts:|queue:|new-project:)/.test(target)) {
     app.classList.remove("no-preview");
     tree.select(target);
     preview.show(target, tree.git.has(target), false, line);
@@ -375,6 +380,7 @@ function closePreview() {
 let treeRoot = "";
 tabs.onChange = () => {
   render();
+  panels.refresh();
   renderCommands();
   const ws = tabs.activeWs;
   if (ws && ws.root !== treeRoot) {
@@ -487,7 +493,10 @@ tabs.onSwitch = (t) => {
 };
 
 // ---------- controls ----------
-$("btn-newtab").onclick = addProject;
+$("btn-newtab").onclick = () => popup([
+  { text: "Add Existing Folder…", action: () => void addProject() },
+  { text: "New Project…", action: () => panels.newProject() },
+]);
 $("tabstrip").ondblclick = (e) => { if (e.target === e.currentTarget) addProject(); };
 // Click: jump to this project's agent. If there is none (or with ⌥ / right-click), ask how to start it.
 for (const kind of ["claude", "codex"] as const) {
@@ -501,6 +510,8 @@ for (const kind of ["claude", "codex"] as const) {
 $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
 $("btn-secrets").onclick = () => panels.secrets();
+$("btn-shot").onclick = () => void tabs.screenshotTo();
+$("btn-queue").onclick = () => panels.queue();
 $("git-row").onclick = () => panels.review();
 $("proj-name").onclick = () => panels.overview();
 $("btn-history").onclick = () => pickSession(null, tabs.activeWs);
@@ -676,6 +687,7 @@ addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (e.ctrlKey && e.key === "Tab") return tabs.cycle(e.shiftKey);
   if (e.key === "Enter") return askBothPrompt();
+  if (e.shiftKey && e.code === "Digit2") return void tabs.screenshotTo();
   if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
     const cmd = tabs.activeWs.commands[Number(e.code.slice(5)) - 1];
     return void (cmd && tabs.send(cmd));
@@ -690,7 +702,8 @@ addEventListener("keydown", (e) => {
   switch (e.key.toLowerCase()) {
     case "f": return e.shiftKey ? panels.searchEverywhere() : openSearch();
     case "g": return panels.review();
-    case "c": tabs.rawCopy = true; return void document.execCommand("copy");
+    case "l": return panels.queue();
+    case "c": return tabs.copy(tabs.active, true);
     case "n": return openNotes();
     case "m": return toggleWide();
     case "t": return void (e.shiftKey ? tabs.reopen() : tabs.open());
@@ -810,6 +823,7 @@ function openSettings() {
   (f.elements.namedItem("yoloClaude") as HTMLInputElement).checked = yolo("claude");
   (f.elements.namedItem("yoloCodex") as HTMLInputElement).checked = yolo("codex");
   $("about-version").textContent = appVersion;
+  void drawRemote();
   dlg.showModal();
 }
 dlg.querySelector("form")!.addEventListener("input", (e) => {
@@ -824,6 +838,10 @@ $("settings-done").onclick = () => dlg.close();
 $("about-link").onclick = (e) => { e.preventDefault(); openUrl("https://github.com/kaan4dev/fawn"); };
 $("settings-reset").onclick = () => { resetSettings(); dlg.close(); openSettings(); };
 $("settings-update").onclick = () => checkForUpdate(true);
+$("phone-test").onclick = async () => {
+  try { await invoke("send_imessage", { to: settings.phone, text: "Fawn will message you here when Claude or Codex finishes." }); message("Sent. Check your phone.", { title: "iMessage" }); }
+  catch (e) { message(String(e), { title: "iMessage", kind: "error" }); }
+};
 dlg.addEventListener("close", () => tabs.active?.term.focus());
 listen("open-settings", openSettings);
 listen("check-updates", () => checkForUpdate(true));
@@ -837,10 +855,91 @@ let canNotify = false;
   canNotify = await isPermissionGranted();
   if (!canNotify) canNotify = (await requestPermission()) === "granted";
 })();
-tabs.onFinished = (t) => {
-  if (!canNotify || !settings.notifications || (document.hasFocus() && tabs.visible().includes(t))) return;
-  sendNotification({ title: `${tabs.title(t)} is done`, body: `${t.ws.name}: finished or waiting for you.` });
+tabs.onFinished = (t, files, queueDone) => {
+  const away = !(document.hasFocus() && tabs.visible().includes(t));
+  if (!away) return;
+  const names = files.slice(0, 3).map((f) => f.split("/").pop()).join(", ");
+  const changed = files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}: ${names}${files.length > 3 ? "…" : ""}.` : "";
+  const what = queueDone ? `${tabs.title(t)} finished its task queue` : `${tabs.title(t)} is done`;
+  const next = t.queue?.running ? ` Next task ${t.queue.done + 1} of ${t.queue.items.length} sent.` : "";
+  if (canNotify && settings.notifications) sendNotification({ title: what, body: `${t.ws.name}.${changed}${next}` });
+  if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${changed}${next}` }).catch(() => {});
 };
+
+// ---------- phone control: answer requests relayed by the Rust server ----------
+interface RemoteAsk { id: number; action: string; body: string }
+const KEYS: Record<string, string> = { enter: "\r", esc: "\x1b", up: "\x1b[A", "ctrl-c": "\x03" };
+function phoneStatus(t: Tab) {
+  if (performance.now() - t.lastOutput < 1500) return "busy";
+  return t.unseen ? "ready" : "";
+}
+listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
+  const reply = (status: number, data: unknown) => invoke("remote_respond", { id, status, body: JSON.stringify(data) });
+  let b: any = {};
+  try { b = JSON.parse(body || "{}"); } catch { /* empty */ }
+  const tab = b.key !== undefined ? tabs.tabs.find((t) => t.key === Number(b.key)) : undefined;
+  if (action === "state") {
+    return reply(200, { projects: tabs.workspaces.map((w) => ({
+      name: w.name, commands: w.commands,
+      terminals: tabs.wsTabs(w).map((t) => ({ key: t.key, title: tabs.title(t), cwd: pretty(t.cwd), status: phoneStatus(t), queue: t.queue?.items.length ? `${Math.min(t.queue.done, t.queue.items.length)}/${t.queue.items.length}` : "" })),
+    })) });
+  }
+  if (!tab) return reply(404, { error: "That terminal is closed." });
+  if (action === "tail") {
+    const buf = tab.term.buffer.active;
+    const lines: string[] = [];
+    for (let y = Math.max(0, buf.length - 120); y < buf.length; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    return reply(200, { title: `${tabs.title(tab)} in ${tab.ws.name}`, status: phoneStatus(tab), lines: lines.slice(-90) });
+  }
+  if (action === "send" && typeof b.text === "string" && b.text.length <= 20000) {
+    if (b.enter) tabs.sendPrompt(tab, b.text); else invoke("pty_write", { id: tab.ptyId, data: b.text });
+    return reply(200, {});
+  }
+  if (action === "key" && KEYS[b.name]) { invoke("pty_write", { id: tab.ptyId, data: KEYS[b.name] }); return reply(200, {}); }
+  if (action === "command" && tab.ws.commands.includes(b.cmd)) {
+    invoke("pty_write", { id: tab.ptyId, data: b.cmd });
+    setTimeout(() => invoke("pty_write", { id: tab.ptyId, data: "\r" }), 80);
+    return reply(200, {});
+  }
+  reply(400, { error: "Not allowed." });
+});
+
+interface RemoteInfo { on: boolean; url: string | null; qr: string | null }
+async function drawRemote(info?: RemoteInfo) {
+  info ??= await invoke<RemoteInfo>("remote_info");
+  const box = $("remote-box");
+  box.replaceChildren();
+  const btn = (label: string, run: () => void, primary = false) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = primary ? "primary" : ""; b.onclick = run; return b; };
+  if (!info.on) {
+    box.appendChild(btn("Turn On Phone Control", async () => {
+      try { const i = await invoke<RemoteInfo>("remote_start"); updateSettings({ remote: true }); drawRemote(i); }
+      catch (e) { message(String(e), { title: "Phone", kind: "error" }); }
+    }, true));
+    return;
+  }
+  if (info.qr) {
+    const qr = document.createElement("div");
+    qr.className = "remote-qr";
+    qr.innerHTML = info.qr; // SVG generated by Fawn itself from the pairing link
+    box.appendChild(qr);
+  }
+  const p = document.createElement("p");
+  p.className = "help";
+  p.textContent = info.url ? "Scan with the iPhone camera, open the link in Safari, then Share › Add to Home Screen." : "This Mac is not on a network right now.";
+  box.appendChild(p);
+  const row = document.createElement("div");
+  row.className = "remote-actions";
+  row.append(
+    btn("Turn Off", async () => { await invoke("remote_stop"); updateSettings({ remote: false }); drawRemote(); }),
+    btn("Reset Pairing", async () => {
+      if (!(await ask("Phones paired before will stop working. You will need to scan the new code.", { title: "Reset pairing?", okLabel: "Reset", cancelLabel: "Cancel" }))) return;
+      drawRemote(await invoke<RemoteInfo>("remote_reset"));
+    }),
+  );
+  box.appendChild(row);
+}
+if (settings.remote) invoke("remote_start").catch(() => updateSettings({ remote: false }));
 
 // ---------- quitting: ask first when something is still running ----------
 async function confirmQuit(): Promise<boolean> {
