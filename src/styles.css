@@ -579,3 +579,12 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .datap .dtable td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .datap .dtable td.null { color: var(--faint); font-style: italic; }
 .datap .derror { color: #e8776f; font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+
+#remote-box .remote-pin { display: flex; align-items: center; gap: 8px; }
+#remote-box .remote-pin span { font-size: 13px; flex: 1; }
+#remote-box .remote-pin input, #remote-box select { width: 110px; background: var(--ink); color: var(--text); border: 1px solid rgba(255,255,255,.1); border-radius: 6px; padding: 4px 8px; font: 13px var(--mono); letter-spacing: .2em; }
+#remote-box select { letter-spacing: 0; font-family: var(--sans); width: auto; }
+#remote-box .remote-opts label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+#remote-box .remote-log { margin-top: 6px; max-height: 180px; overflow: auto; border-top: 1px solid var(--hair); padding-top: 6px; }
+#remote-box .remote-log-row { display: flex; gap: 10px; font-size: 11px; color: var(--muted); padding: 2px 0; }
+#remote-box .remote-log-row .when { color: var(--faint); flex: none; }

@@ -12,7 +12,7 @@ Fawn is a terminal, so the commands you type run with your permissions; that is 
 - File names, git remotes, session titles and terminal output must not be able to inject commands.
 - Updates are only installed when their signature matches the public key built into the app.
 - Project secrets stay in the macOS Keychain and are handed only to that project's terminals.
-- Phone control can type into terminals, so it is off until turned on. Every request needs a 256-bit pairing key (kept in the Keychain, reset in Settings), wrong keys are rate limited, requests carrying another site's host name are refused, and the phone can only list terminals, read their recent output, send text, quick commands and a few keys. It is plain HTTP on the local network: use it on networks you trust.
+- Phone control can type into terminals, so it is off until turned on and turns itself off after a time you choose. It listens only on the Tailscale address, needs the pairing key and a PIN (five wrong PINs turn it off), refuses other web sites and allows only a fixed set of actions, each logged and notified on the Mac. Details and tests: [docs/phone-security.md](docs/phone-security.md).
 
 How this is done is described under "Security notes" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

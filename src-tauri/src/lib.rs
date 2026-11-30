@@ -144,6 +144,7 @@ pub fn run() {
             remote::remote_stop,
             remote::remote_info,
             remote::remote_reset,
+            remote::remote_set_pin,
             remote::remote_respond,
             search::search_files,
             search::search_chats,

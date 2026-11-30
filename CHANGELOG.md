@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0
+
+Phone control, hardened after an independent security review ([details](docs/phone-security.md)):
+
+- A 6-digit PIN is required on the phone; five wrong PINs turn phone control off. Sessions last 12 hours, or 30 minutes without use, and "Sign Out Phones" ends them all.
+- Listens only on the Tailscale address (tunnel interface only); plain Wi-Fi only if allowed in Settings, with a clear warning.
+- Always turns itself off after 1, 4, 12 or 24 hours; never longer, checked on every request; restarting Fawn does not extend it.
+- Activity log in Settings and a notification for every phone action, refused request, PIN failure, lockout and expiry. Typed text is never logged or shown.
+- Only the exact bound address is accepted as Host; failed requests are counted per device; request bodies are not read before the PIN.
+- Queues started from the phone pause when phone control turns off.
+- A test loads the phone page in a stub browser, and real HTTP attack tests run against the server in CI.
+
 ## 0.7.0
 
 - Command palette (⌘K): every action in one searchable list, with its shortcut. Clear Terminal moves to ⌘⇧K.

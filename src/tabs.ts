@@ -12,7 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 export type Kind = "shell" | "claude" | "codex";
 
 
-export interface Queue { items: string[]; done: number; running: boolean }
+export interface Queue { items: string[]; done: number; running: boolean; /** Started from the phone: paused when phone control turns off. */ fromPhone?: boolean }
 
 export interface Workspace {
   id: number;

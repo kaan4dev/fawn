@@ -29,6 +29,12 @@ export interface Settings {
   remote: boolean;
   /** Keep the Mac awake while phone control is on. */
   keepAwake: boolean;
+  /** Allow phone control over plain Wi-Fi when Tailscale is not running (not recommended). */
+  remoteWifi: boolean;
+  /** Phone control turns itself off after this many hours. */
+  remoteHours: number;
+  /** Seconds since the epoch when the current phone-control window ends. */
+  remoteUntil: number;
   /** Activate the project's .venv in new terminals. */
   autoVenv: boolean;
   /** SQL data panel (⌘K › Query Data, or right-click a CSV, Excel or SQLite file). */
@@ -55,6 +61,9 @@ const DEFAULTS: Settings = {
   phoneNotify: false,
   remote: false,
   keepAwake: true,
+  remoteWifi: false,
+  remoteHours: 12,
+  remoteUntil: 0,
   autoVenv: true,
   dataPanel: false,
 };
@@ -74,6 +83,7 @@ export function update(patch: Partial<Settings>) {
   settings.fontSize = clamp(settings.fontSize, 9, 28);
   settings.previewFontSize = clamp(settings.previewFontSize, 9, 24);
   settings.scrollback = clamp(settings.scrollback, 1000, 100000);
+  settings.remoteHours = [1, 4, 12, 24].includes(Number(settings.remoteHours)) ? Number(settings.remoteHours) : 12;
   localStorage.setItem(KEY, JSON.stringify(settings));
   listeners.forEach((l) => l(settings));
 }

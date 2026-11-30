@@ -951,6 +951,8 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   let b: any = {};
   try { b = JSON.parse(body || "{}"); } catch { /* empty */ }
   const tab = b.key !== undefined ? tabs.tabs.find((t) => t.key === Number(b.key)) : undefined;
+  const what = describe(action, b, tab);
+  if (what) logPhone(what);
   if (action === "state") {
     return reply(200, {
       active: tabs.workspaces.indexOf(tabs.activeWs),
@@ -992,14 +994,14 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   if (action === "attach" && typeof b.path === "string") { invoke("pty_write", { id: tab.ptyId, data: quotePath(b.path) + " " }); return reply(200, { path: b.path }); }
   if (action === "queue-add" && typeof b.text === "string" && b.text.length <= 50000) {
     const items = b.text.split(/\n\s*\n/).map((x: string) => x.trim()).filter(Boolean);
-    if (tab.queue && tab.queue.done < tab.queue.items.length) tab.queue.items.push(...items);
-    else tab.queue = { items, done: 0, running: false };
+    if (tab.queue && tab.queue.done < tab.queue.items.length) { tab.queue.items.push(...items); tab.queue.fromPhone = true; }
+    else tab.queue = { items, done: 0, running: false, fromPhone: true };
     tabs.save(); tabs.onChange();
     return reply(200, {});
   }
-  if (action === "queue-start") { tabs.startQueue(tab); return reply(200, {}); }
+  if (action === "queue-start") { if (tab.queue) tab.queue.fromPhone = true; tabs.startQueue(tab); return reply(200, {}); }
   if (action === "queue-pause") { if (tab.queue) { tab.queue.running = false; tabs.save(); tabs.onChange(); } return reply(200, {}); }
-  if (action === "key" && KEYS[b.name]) { invoke("pty_write", { id: tab.ptyId, data: KEYS[b.name] }); return reply(200, {}); }
+  if (action === "key" && typeof b.name === "string" && Object.prototype.hasOwnProperty.call(KEYS, b.name)) { invoke("pty_write", { id: tab.ptyId, data: KEYS[b.name] }); return reply(200, {}); }
   if (action === "command" && tab.ws.commands.includes(b.cmd)) {
     invoke("pty_write", { id: tab.ptyId, data: b.cmd });
     setTimeout(() => invoke("pty_write", { id: tab.ptyId, data: "\r" }), 80);
@@ -1008,68 +1010,160 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   reply(400, { error: "Not allowed." });
 });
 
-interface RemoteInfo { on: boolean; url: string | null; qr: string | null; via: "tailscale" | "wifi" | null; lan_url: string | null; awake: boolean }
+interface RemoteInfo { on: boolean; url: string | null; qr: string | null; via: "tailscale" | "wifi" | null; awake: boolean; until: number; has_pin: boolean; tailscale: boolean }
+
+// Activity log: every action from the phone and every security event, kept on this Mac.
+interface LogEntry { at: number; text: string }
+let phoneLog: LogEntry[] = [];
+invoke<string>("read_state", { name: "phone-log" }).then((t) => { try { phoneLog = JSON.parse(t || "[]"); } catch { phoneLog = []; } });
+function logPhone(text: string, notify = true) {
+  phoneLog.push({ at: Date.now(), text });
+  phoneLog = phoneLog.slice(-300);
+  void invoke("write_state", { name: "phone-log", text: JSON.stringify(phoneLog) });
+  if (notify && canNotify) sendNotification({ title: "Fawn phone control", body: text });
+  if (dlg.open) void drawRemote();
+}
+/** When phone control ends, queues the phone started stop too. */
+function pausePhoneQueues() {
+  for (const t of tabs.tabs) if (t.queue?.fromPhone && t.queue.running) { t.queue.running = false; logPhone(`Paused the queue of ${tabs.title(t)} in ${t.ws.name}, started from the phone.`, false); }
+  tabs.save(); tabs.onChange();
+}
+listen<{ kind: string; detail: string }>("remote-event", ({ payload }) => {
+  logPhone(payload.detail);
+  if (payload.kind === "locked" || payload.kind === "expired") { updateSettings({ remote: false, remoteUntil: 0 }); pausePhoneQueues(); if (dlg.open) void drawRemote(); }
+});
+const describe = (action: string, b: any, tab?: Tab) => {
+  const where = tab ? `${tabs.title(tab)} in ${tab.ws.name}` : "";
+  switch (action) {
+    // The text itself is never logged or shown in notifications (they can appear on the lock screen).
+    case "send": return `Sent a message (${String(b.text ?? "").length} characters) to ${where}`;
+    case "command": return `Ran ${b.cmd} in ${where}`;
+    case "key": return `Pressed ${String(b.name).toUpperCase()} in ${where}`;
+    case "choose": return `Answered option ${b.send} in ${where}`;
+    case "attach": return `Sent a photo to ${where}`;
+    case "agent": return `Opened ${b.kind === "codex" ? "Codex" : "Claude"} in ${tabs.workspaces[b.project]?.name ?? "a project"}`;
+    case "queue-add": return `Added tasks to the queue of ${where}`;
+    case "queue-start": return `Started the queue of ${where}`;
+    case "queue-pause": return `Paused the queue of ${where}`;
+    default: return "";
+  }
+};
+
+async function startRemote(): Promise<RemoteInfo> {
+  const until = Math.floor(Date.now() / 1000) + settings.remoteHours * 3600;
+  const info = await invoke<RemoteInfo>("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: settings.remoteWifi, until } });
+  updateSettings({ remote: true, remoteUntil: until });
+  logPhone(`Phone control turned on (${info.via === "tailscale" ? "Tailscale" : "Wi-Fi"}) until ${new Date(until * 1000).toLocaleString()}.`, false);
+  return info;
+}
+async function stopRemote(reason = "Phone control turned off.") {
+  await invoke("remote_stop");
+  updateSettings({ remote: false, remoteUntil: 0 });
+  pausePhoneQueues();
+  logPhone(reason, false);
+}
+
 async function drawRemote(info?: RemoteInfo) {
   info ??= await invoke<RemoteInfo>("remote_info");
   const box = $("remote-box");
   box.replaceChildren();
-  const btn = (label: string, run: () => void, primary = false) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = primary ? "primary" : ""; b.onclick = run; return b; };
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const btn = (label: string, run: () => void, primary = false) => { const b = el("button", primary ? "primary" : "", label); b.type = "button"; b.onclick = run; return b; };
+  const help = (text: string) => box.appendChild(el("p", "help", text));
+  const fail = (e: unknown) => message(String(e), { title: "Phone control", kind: "error" });
+
+  // PIN: always required.
+  const pinRow = el("div", "remote-pin");
+  const pin = el("input"); pin.type = "password"; pin.inputMode = "numeric"; pin.maxLength = 6; pin.placeholder = info.has_pin ? "••••••" : "6 digits"; pin.autocomplete = "off";
+  pinRow.append(el("span", "", info.has_pin ? "PIN is set" : "Set a PIN"), pin, btn(info.has_pin ? "Change PIN" : "Set PIN", async () => {
+    try {
+      await invoke("remote_set_pin", { pin: pin.value });
+      pin.value = "";
+      logPhone("The phone PIN was changed.", false);
+      // A running server read the old PIN at start: restart it (same pairing, same deadline).
+      if (info!.on && settings.remoteUntil > Date.now() / 1000) await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: settings.remoteWifi, until: settings.remoteUntil } });
+      else if (info!.on) await stopRemote("Phone control turned off: its time limit had passed.");
+      void drawRemote();
+    }
+    catch (e) { fail(e); }
+  }));
+  box.appendChild(pinRow);
+  help("The phone asks for this PIN before anything else. Five wrong PINs turn phone control off.");
+
   if (!info.on) {
+    const opts = el("div", "remote-opts");
+    const hours = el("select");
+    for (const h of [1, 4, 12, 24]) hours.appendChild(Object.assign(el("option", "", `${h} hour${h === 1 ? "" : "s"}`), { value: String(h) }));
+    hours.value = String(settings.remoteHours);
+    hours.onchange = () => updateSettings({ remoteHours: Number(hours.value) });
+    const lab = el("label", ""); lab.append(el("span", "", "Turn off after "), hours);
+    opts.appendChild(lab);
+    box.appendChild(opts);
+    if (!info.tailscale) help(settings.remoteWifi
+      ? "Tailscale is not running, so phone control would use this Wi-Fi without encryption: anyone on this network could read your pairing key and PIN and take over this Mac. Only do this on your own home network."
+      : "Tailscale is not running on this Mac. Phone control works only through Tailscale unless you allow Wi-Fi below.");
     box.appendChild(btn("Turn On Phone Control", async () => {
-      try { const i = await invoke<RemoteInfo>("remote_start", { keepAwake: settings.keepAwake }); updateSettings({ remote: true }); drawRemote(i); }
-      catch (e) { message(String(e), { title: "Phone", kind: "error" }); }
+      try { await drawRemote(await startRemote()); } catch (e) { fail(e); }
     }, true));
-    return;
-  }
-  if (info.qr) {
-    const qr = document.createElement("div");
-    qr.className = "remote-qr";
-    qr.innerHTML = info.qr; // SVG generated by Fawn itself from the pairing link
-    box.appendChild(qr);
-  }
-  const p = document.createElement("p");
-  p.className = "help";
-  p.textContent = !info.url ? "This Mac is not on a network right now."
-    : info.via === "tailscale"
-      ? "Through Tailscale: works from anywhere while Tailscale is on, on this Mac and on the phone. Scan with the iPhone camera, open in Safari, then Share › Add to Home Screen."
-      : "On this Wi-Fi only. To reach Fawn from anywhere, install the free Tailscale app on this Mac and on the phone, sign in to both, then reopen Settings. Scan with the iPhone camera, open in Safari, then Share › Add to Home Screen.";
-  box.appendChild(p);
-  const awake = document.createElement("label");
-  awake.className = "check";
-  const awakeBox = document.createElement("input");
-  awakeBox.type = "checkbox";
-  awakeBox.checked = info.awake;
-  awakeBox.onchange = async () => {
-    updateSettings({ keepAwake: awakeBox.checked });
-    drawRemote(await invoke<RemoteInfo>("remote_start", { keepAwake: awakeBox.checked }));
-  };
-  awake.append(awakeBox, document.createTextNode(" Keep this Mac awake while phone control is on (the screen can still turn off; keep it plugged in, as closing the lid still puts it to sleep)"));
-  box.appendChild(awake);
-  if (info.via === "tailscale") {
-    const install = document.createElement("p");
-    install.className = "help";
-    install.textContent = "Tailscale is on. Your phone needs the Tailscale app, signed in with the same account.";
-    box.appendChild(install);
   } else {
-    const link = document.createElement("a");
-    link.href = "#";
-    link.textContent = "Get Tailscale (free for personal use)";
-    link.onclick = (e) => { e.preventDefault(); openUrl("https://tailscale.com/download/mac"); };
-    const p2 = document.createElement("p"); p2.className = "help"; p2.appendChild(link);
-    box.appendChild(p2);
+    if (info.qr) { const qr = el("div", "remote-qr"); qr.innerHTML = info.qr; box.appendChild(qr); } // SVG made by Fawn from the pairing link
+    help(info.via === "tailscale"
+      ? `Through Tailscale (encrypted, from anywhere). Turns off ${info.until ? new Date(info.until * 1000).toLocaleString() : "never"}. Scan with the iPhone camera, open in Safari, then Share › Add to Home Screen.`
+      : `On this Wi-Fi only, not encrypted. Turns off ${info.until ? new Date(info.until * 1000).toLocaleString() : "never"}.`);
+    const row = el("div", "remote-actions");
+    row.append(
+      btn("Turn Off", async () => { await stopRemote(); void drawRemote(); }),
+      btn("Sign Out Phones", async () => {
+        // Restarting drops every session: each phone must enter the PIN again.
+        await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: settings.remoteWifi, until: settings.remoteUntil } }).catch(fail);
+        logPhone("Signed out all phones; they need the PIN again.", false);
+        void drawRemote();
+      }),
+      btn("Reset Pairing", async () => {
+        if (!(await ask("Phones paired before will stop working. You will need to scan the new code.", { title: "Reset pairing?", okLabel: "Reset", cancelLabel: "Cancel" }))) return;
+        logPhone("Pairing was reset; old phone links no longer work.", false);
+        void drawRemote(await invoke<RemoteInfo>("remote_reset"));
+      }),
+    );
+    box.appendChild(row);
   }
-  const row = document.createElement("div");
-  row.className = "remote-actions";
-  row.append(
-    btn("Turn Off", async () => { await invoke("remote_stop"); updateSettings({ remote: false }); drawRemote(); }),
-    btn("Reset Pairing", async () => {
-      if (!(await ask("Phones paired before will stop working. You will need to scan the new code.", { title: "Reset pairing?", okLabel: "Reset", cancelLabel: "Cancel" }))) return;
-      drawRemote(await invoke<RemoteInfo>("remote_reset"));
-    }),
-  );
-  box.appendChild(row);
+
+  const awake = el("label", "check");
+  const awakeBox = el("input"); awakeBox.type = "checkbox"; awakeBox.checked = settings.keepAwake;
+  awakeBox.onchange = () => updateSettings({ keepAwake: awakeBox.checked });
+  awake.append(awakeBox, document.createTextNode(" Keep this Mac awake while phone control is on (plugged in; closing the lid still sleeps)"));
+  const wifi = el("label", "check");
+  const wifiBox = el("input"); wifiBox.type = "checkbox"; wifiBox.checked = settings.remoteWifi;
+  wifiBox.onchange = () => updateSettings({ remoteWifi: wifiBox.checked });
+  wifi.append(wifiBox, document.createTextNode(" Allow plain Wi-Fi when Tailscale is not running (unencrypted: only on your own home network)"));
+  box.append(awake, wifi);
+  if (!info.tailscale) {
+    const p = el("p", "help");
+    const link = el("a", "", "Get Tailscale (free for personal use)"); (link as HTMLAnchorElement).href = "#";
+    link.onclick = (e) => { e.preventDefault(); openUrl("https://tailscale.com/download/mac"); };
+    p.append(link, document.createTextNode(". Turn on two-step verification in your Tailscale account."));
+    box.appendChild(p);
+  }
+
+  // Activity log
+  const logBox = el("div", "remote-log");
+  logBox.appendChild(el("p", "help", "Activity"));
+  const recent = phoneLog.slice(-15).reverse();
+  if (!recent.length) logBox.appendChild(el("p", "help", "Nothing yet."));
+  for (const e of recent) {
+    const row = el("div", "remote-log-row");
+    row.append(el("span", "when", new Date(e.at).toLocaleString()), el("span", "", e.text));
+    logBox.appendChild(row);
+  }
+  box.appendChild(logBox);
 }
-if (settings.remote) invoke("remote_start", { keepAwake: settings.keepAwake }).catch(() => updateSettings({ remote: false }));
+// Resume phone control after a restart only inside the window that was set; restarting never extends it.
+if (settings.remote) {
+  if (settings.remoteUntil > Date.now() / 1000) {
+    invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: settings.remoteWifi, until: settings.remoteUntil } })
+      .catch((e) => { updateSettings({ remote: false, remoteUntil: 0 }); logPhone(`Phone control did not restart: ${e}`); });
+  } else updateSettings({ remote: false, remoteUntil: 0 });
+}
 
 // ---------- quitting: ask first when something is still running ----------
 async function confirmQuit(): Promise<boolean> {

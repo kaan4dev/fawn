@@ -42,7 +42,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Review changes (⌘⇧G): diffs, stage, discard, commit and push without leaving Fawn.
 
 **From your phone**
-- Turn on phone control in Settings and scan the code: your iPhone shows every terminal and what it printed, and you can send Claude a message, a quick command, Enter or ⌃C. It works on your Wi-Fi, and from anywhere when the free Tailscale app runs on the Mac and the phone. It needs no Fawn account, keeps the Mac awake while on, and is off until you turn it on.
+- Turn on phone control in Settings and scan the code: your iPhone shows every terminal and what it printed, and you can send Claude a message, a quick command, Enter or ⌃C. It works from anywhere through the free Tailscale app, asks for your PIN, turns itself off after the time you choose and tells the Mac about everything the phone does. How it is protected: [docs/phone-security.md](docs/phone-security.md).
 - When an agent asks for permission, answer it from the phone with one tap.
 - Add tasks to an agent's queue and start or pause it from the phone.
 - Take a photo (an error on another screen, a whiteboard) and hand it to the agent.

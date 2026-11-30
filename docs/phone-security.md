@@ -1,0 +1,69 @@
+# Phone control: security
+
+Phone control lets a paired phone read Fawn's terminals and type into them. Terminals often run Claude or Codex with permission prompts turned off, so **whoever can type into a terminal can run any command on the Mac**. Everything below exists because of that.
+
+## How a request gets in
+
+```
+iPhone (Safari, Home Screen app)
+  │  WireGuard tunnel (Tailscale): encrypted end to end, from any network
+  ▼
+Fawn on the Mac, port 47110, bound to the Tailscale address only
+  0. Deadline passed (at most 24 hours after turning on)       → server stops
+  1. Host header must be exactly the bound address            → else 403
+  2. Pairing key (256 bit, from the QR code), constant-time   → else 401, logged, limited per device
+  3. PIN session (12 hours, or 30 minutes without use)        → else "enter PIN", body never read
+  4. Action must be one of a fixed list                        → else 400
+  5. The app validates the action's input and logs it          → notification on the Mac
+  ▼
+Terminal
+```
+
+## Controls
+
+| Control | What it stops |
+|---|---|
+| Off by default; turns itself off after 1, 4, 12 or 24 hours (never longer, checked on every request). Restarting Fawn never extends the window. | A forgotten, always-on door. |
+| Listens only on the Tailscale address, found on the tunnel interface only (a Wi-Fi network handing out 100.64.x.x addresses is never mistaken for Tailscale). Plain Wi-Fi only if explicitly allowed. | Anyone on a café, hotel or office network: they cannot even connect. |
+| Traffic through Tailscale (WireGuard). | Reading or changing traffic on the way, on any network. |
+| Pairing key: 256 random bits, in the Keychain, sent in a header (never in a URL the server sees). Reset in Settings. | Guessing; old links after a reset. |
+| PIN: required for every new session; stored as salt + 100,000 rounds of SHA-256 in the Keychain. Five wrong PINs (counted for the server's whole run, not reset by a correct one) turn phone control off. | A lost or stolen phone; someone who obtained the pairing link. |
+| Sessions expire after 12 hours, or 30 minutes without use; "Sign Out Phones" on the Mac ends them all. | A phone left unlocked; a session token that leaked once. |
+| Host check: only the exact address the server is bound to. | DNS rebinding from a web page open in a browser. |
+| Failed requests are counted per device: a noisy device is slowed down without locking out the real phone. | Denial of service by spamming the port. |
+| Custom headers on every API call (no simple cross-site request can carry them), no CORS headers. | Cross-site requests from other web pages. |
+| Fixed list of actions: list terminals, read output, send text, saved commands, a few keys, answer a permission question with one key, task queue, photo. | Anything else (files, settings, secrets) is not reachable. |
+| Photos: at most 12 MB, type taken from the file's bytes (JPEG, PNG, HEIC), saved under Fawn's data folder. | Using an upload to write other files. |
+| Activity log on the Mac and a notification for every action, refused request, PIN failure, lockout and expiry. The text typed on the phone is never logged or shown (only its length), so it cannot appear on the lock screen. | Something happening without the user noticing. |
+| Queues started from the phone pause when phone control turns off. | Work continuing unattended after the window closes. |
+| Phone page: strict Content Security Policy, all terminal text inserted as text, never as HTML. | Terminal output or project names running script on the phone. |
+
+## Tested
+
+`cargo test` runs real HTTP attacks against a real server on 127.0.0.1 (`remote::attacks`), with fake app hooks so nothing touches the user's Keychain:
+
+- requests without the key, with a wrong key, with the key but no PIN, with a forged session, and with a rebinding Host header never reach the app;
+- unknown actions and malformed bodies are refused;
+- four wrong PINs count down, the fifth turns the server off, and the right PIN no longer works afterwards;
+- a PIN is not even checked without the pairing key;
+- oversized bodies, path tricks and GET requests are refused.
+
+`remote::tests` covers the gate decisions, session expiry, lockout, PIN hashing, Host names and photo types.
+
+## Independent reviews
+
+Two separate reviews read the code without knowing the author's conclusions. The first (app-wide) found and led to fixes for script execution through Word files and disguised PDFs, Markdown forms and styles, git config programs, and a predictable temporary file. The second (this feature) found and led to fixes for: Wi-Fi addresses in the Tailscale range, a shared failure counter that allowed locking out the phone, sessions that stayed valid while the phone sat unlocked, a possible "never expires" state, randomness that could fail open, reading request bodies before checking the PIN, Host names other than the bound address, typed text in the log and notifications, and queues outliving phone control.
+
+## What remains
+
+- **The phone itself.** If the phone is unlocked and an attacker also knows the PIN, they have the access you have. Use a phone passcode and a PIN that is not your phone's.
+- **Your Tailscale account.** Someone who takes it over can add a device to your network. They still need the pairing key and the PIN. Turn on two-step verification in Tailscale.
+- **Wi-Fi mode** (only if you allow it) is not encrypted: someone on the same network could read the pairing key and output, or pose as the Mac and collect the PIN. Keep it off unless you are on your own home network. Through Tailscale this does not apply: only devices in your Tailscale network can reach the address.
+- **The Mac is awake and unlocked** while you are away. Phone control does not change that; it only adds a way in, guarded as above.
+
+## Checklist before leaving the Mac
+
+1. Tailscale on, on the Mac and the phone; two-step verification on the Tailscale account.
+2. A PIN set in Fawn › Settings › Phone.
+3. A time limit that matches how long you will be away.
+4. Wi-Fi mode off.
