@@ -36,10 +36,19 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Quick commands per project: one click types `/park`, `/clear` or `npm test` into the current terminal and presses Enter; ⌥⌘1–9 does it from the keyboard. ⌥-click runs one in a new terminal instead.
 - A list of the servers running in the project, with their ports. Click to preview, or stop one.
 
+**Where you left off**
+- Switching to a project shows its overview: recent Claude and Codex conversations with Resume, branch and changes, open tasks from the notes, running servers.
+- Search everywhere (⌘⇧F): every terminal, every project's notes, the project's files and all past conversations.
+- Review changes (⌘⇧G): diffs, stage, discard, commit and push without leaving Fawn.
+
+**Secrets**
+- Each project's passwords and keys live in the macOS Keychain and reach its terminals as environment variables. Agents can use `$DB_PASSWORD` without ever seeing the value; if it shows up on screen, Fawn masks it.
+
 **Claude and Codex**
 - Every project has its own Claude and Codex. ⌘J switches between them.
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
+- A prompt library (⌘;) keeps your best instructions, with `{{placeholders}}` filled in when you use them.
 - A running agent breathes; a finished one turns amber in the sidebar and the project tabs. In the background, you get a notification.
 - Both start without permission prompts by default. Turn that off per agent in Settings.
 
@@ -71,6 +80,9 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌥⌘1–9 | Send quick command 1–9 to the current terminal |
 | ⌘D, ⌘⇧D | Split view, close split |
 | ⌘P | Go to any terminal |
+| ⌘⇧F | Search everywhere |
+| ⌘⇧G | Review changes |
+| ⌘; | Prompt library |
 | ⌘O | Find a file |
 | ⌘F | Find in terminal |
 | ⌘⇧N | Project notes |

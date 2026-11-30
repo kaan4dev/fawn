@@ -33,6 +33,8 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `gridlib.ts` | Pure spreadsheet helpers (references, number formats, theme colours). Unit tested. |
 | `pdftools.ts` | PDF page tools on pdf-lib: rotate, delete, extract, merge. |
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
+| `panels.ts` | Project overview, git review, secrets, prompt library and search everywhere, rendered into the preview. |
+| `promptlib.ts` | Pure helpers for prompts and note tasks. Unit tested. |
 | `palette.ts` | The floating box for ⌘P, ⌘O, ⌘⇧Enter and saving commands, plus fuzzy matching. |
 | `copy.ts` | Smart copy: rejoins lines that terminal UIs hard-wrap and removes their margin. Pure and unit tested. |
 | `sheet.ts` | CSV parsing and writing, column names. Pure and unit tested. |
@@ -52,6 +54,8 @@ Terminal output goes through a Tauri `Channel<String>`. The reader thread decode
 | Projects, terminals, open folders, saved commands | `localStorage` key `fawn.state.v2` |
 | Preferences | `localStorage` key `fawn.settings.v1` |
 | Skip-permission choice per agent | `localStorage` keys `fawn.yolo.claude`, `fawn.yolo.codex` |
+| Secret values | macOS Keychain, service `Fawn: <project folder>`; only the names are in `fawn.state.v2` |
+| Prompt library | `~/Library/Application Support/dev.kaan4.fawn/state/prompts.json` (Markdown text) |
 | Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` (optionally mirrored to Apple Notes via `notes.rs`) |
 | Terminal scrollback for session restore | `~/Library/Application Support/dev.kaan4.fawn/state/scrollback.json` |
 | Backups made before saving an edited file | `~/Library/Application Support/dev.kaan4.fawn/backups/` |
@@ -73,6 +77,8 @@ The webview can write into terminals, which means any script running in it can r
 - `open_url` accepts only http(s); `open_external` only existing local paths.
 - Session ids and custom shells are validated before they reach a shell.
 - Saving writes to a temporary file and renames it, after backing up the original.
+- Secrets go from the Keychain (`secrets.rs`, Security framework) straight into a terminal's environment in `pty.rs`; they never reach the webview, a file or a command line. The PTY reader masks their values in output.
+- The environment Fawn was started with is cleaned of other tools' session variables (Claude Code, VS Code, iTerm, tmux) before a shell starts.
 
 ## Releases and updates
 

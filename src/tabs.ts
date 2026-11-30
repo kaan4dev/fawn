@@ -24,6 +24,8 @@ export interface Workspace {
   pair: [Tab, Tab] | null;
   /** Commands saved for this project, run with one click. */
   commands: string[];
+  /** Names of this project's secrets; the values live only in the macOS Keychain. */
+  secrets: string[];
 }
 
 export interface Tab {
@@ -55,7 +57,7 @@ export interface Tab {
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
 
 interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null }
-interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[] }[] }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; secrets?: string[] }[] }
 
 const THEME = {
   background: "#17181b",
@@ -250,6 +252,7 @@ export class Tabs {
         const ws = this.addWorkspace(s.name === "Genel" ? "Home" : s.name, s.root, false);
         ws.expanded = new Set(s.expanded ?? []);
         ws.commands = s.commands ?? [];
+        ws.secrets = s.secrets ?? [];
         for (const st of s.tabs) {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
           t.previewPath = st.previewPath ?? null;
@@ -289,7 +292,7 @@ export class Tabs {
   // ---------- projects ----------
 
   addWorkspace(name: string, root: string, switchTo = true): Workspace {
-    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [] };
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], secrets: [] };
     this.workspaces.push(ws);
     if (!this.activeWs) this.activeWs = ws;
     if (switchTo) this.switchWs(ws);
@@ -373,7 +376,10 @@ export class Tabs {
       const m = data.match(LOCAL_URL);
       if (m) { const u = m[m.length - 1].replace(/[).,;]+$/, "").replace("0.0.0.0", "localhost"); if (u !== tab.url) { tab.url = u; this.onChange(); } }
     };
-    tab.ptyId = await invoke<number>("pty_spawn", { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, onData: chan });
+    tab.ptyId = await invoke<number>("pty_spawn", {
+      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, secrets: ws.secrets, secretRoot: ws.root },
+      onData: chan,
+    });
 
     term.onData((d) => invoke("pty_write", { id: tab.ptyId, data: d }));
     term.onResize(({ cols, rows }) => invoke("pty_resize", { id: tab.ptyId, cols, rows }));
@@ -524,7 +530,7 @@ export class Tabs {
   }
 
   /** Type a prompt into an agent as a paste, then press Enter. */
-  private sendPrompt(t: Tab, text: string) {
+  sendPrompt(t: Tab, text: string) {
     invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + text + "\x1b[201~" });
     setTimeout(() => invoke("pty_write", { id: t.ptyId, data: "\r" }), 120);
   }
@@ -814,6 +820,7 @@ export class Tabs {
           tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name })),
           expanded: [...ws.expanded],
           commands: ws.commands,
+          secrets: ws.secrets,
         };
       }),
     };
@@ -844,7 +851,8 @@ export function macEditKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "altKey" |
 export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
-  if (e.metaKey && e.shiftKey && ["c", "n", "m"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide preview
+  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search everywhere, git
+  if (e.metaKey && e.key === ";") return true; // prompt library
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");
   if (e.ctrlKey && e.key === "Tab") return true;

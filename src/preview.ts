@@ -145,6 +145,42 @@ export class Preview {
     this.modeSeg.classList.add("hidden");
   }
 
+  /** A panel built by someone else (overview, git review, secrets…), shown like any preview. */
+  async showCustom(key: string, title: string, tip: string, build: (host: HTMLElement, alive: () => boolean) => void | Promise<void>) {
+    const my = ++this.token;
+    this.editedPath = null;
+    this.path = key;
+    this.reset();
+    this.head(title, tip, false);
+    const host = document.createElement("div");
+    host.className = "panel-host";
+    this.body.appendChild(host);
+    await build(host, () => my === this.token);
+  }
+
+  /** A small Markdown editor for a text that is not a file in the project (prompt library). */
+  async showTextEditor(key: string, title: string, tip: string, text: string, onSave: (text: string) => void) {
+    const my = ++this.token;
+    this.path = key;
+    this.reset();
+    this.head(title, tip, false);
+    const { markdown } = await import("@codemirror/lang-markdown");
+    if (my !== this.token) return;
+    let timer = 0;
+    this.view = new EditorView({
+      parent: this.body,
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          highlightSpecialChars(), drawSelection(), EditorView.lineWrapping, PANEL_THEME, NOTES_THEME,
+          syntaxHighlighting(highlight), markdown(), history(), keymap.of([...defaultKeymap, ...historyKeymap]),
+          EditorView.updateListener.of((u) => { if (u.docChanged) { clearTimeout(timer); const t = u.state.doc.toString(); timer = window.setTimeout(() => onSave(t), 400); } }),
+        ],
+      }),
+    });
+    this.view.focus();
+  }
+
   /** A local dev server (or any page) inside the panel. */
   showUrl(url: string) {
     ++this.token;

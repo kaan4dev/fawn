@@ -1,0 +1,133 @@
+//! Search across project files and past Claude / Codex conversations (⌘⇧F).
+use serde::Serialize;
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize)]
+pub struct FileHit { path: String, line: usize, text: String }
+
+#[derive(Serialize)]
+pub struct ChatHit { agent: &'static str, id: String, cwd: Option<String>, title: String, snippet: String, updated: u64 }
+
+fn snippet(text: &str, needle: &str) -> String {
+    let lower = text.to_lowercase();
+    let at = lower.find(needle).unwrap_or(0);
+    // Work in chars so multi-byte text (Turkish) is never cut mid-character.
+    let chars: Vec<char> = text.chars().collect();
+    let pos = text[..at.min(text.len())].chars().count();
+    let from = pos.saturating_sub(50);
+    let to = (pos + needle.chars().count() + 70).min(chars.len());
+    let s: String = chars[from..to].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{}{}{}", if from > 0 { "…" } else { "" }, s, if to < chars.len() { "…" } else { "" })
+}
+
+/// Case-insensitive search through text files of a project, honouring .gitignore.
+#[tauri::command]
+pub async fn search_files(root: String, query: String) -> Vec<FileHit> {
+    let needle = query.to_lowercase();
+    if needle.chars().count() < 2 { return vec![]; }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut hits = vec![];
+        let walker = ignore::WalkBuilder::new(&root).hidden(true).git_ignore(true).require_git(false)
+            .filter_entry(|e| !matches!(e.file_name().to_str(), Some("node_modules" | ".git" | "target" | "dist" | "build" | ".venv" | "__pycache__")))
+            .build();
+        for entry in walker.flatten() {
+            if hits.len() >= 200 { break; }
+            if !entry.file_type().is_some_and(|t| t.is_file()) { continue; }
+            if entry.metadata().map(|m| m.len() > 1_000_000).unwrap_or(true) { continue; }
+            let mut buf = vec![];
+            if File::open(entry.path()).and_then(|mut f| f.read_to_end(&mut buf)).is_err() || buf.iter().take(4096).any(|&b| b == 0) { continue; }
+            let text = String::from_utf8_lossy(&buf);
+            for (i, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&needle) {
+                    hits.push(FileHit { path: entry.path().to_string_lossy().into_owned(), line: i + 1, text: snippet(line, &needle) });
+                    if hits.len() >= 200 { break; }
+                }
+            }
+        }
+        hits
+    }).await.unwrap_or_default()
+}
+
+fn mtime(p: &Path) -> u64 {
+    p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn texts(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(|p| p.get("text").and_then(|t| t.as_str()).map(str::to_string)).collect(),
+        _ => vec![],
+    }
+}
+
+fn collect(dir: &Path, prefix: Option<&str>, out: &mut Vec<PathBuf>, depth: u8) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() && depth < 5 { collect(&p, prefix, out, depth + 1); continue; }
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if name.ends_with(".jsonl") && prefix.is_none_or(|pre| name.starts_with(pre)) { out.push(p); }
+    }
+}
+
+/// Past conversations of every project whose messages mention the query.
+#[tauri::command]
+pub async fn search_chats(query: String) -> Vec<ChatHit> {
+    let needle = query.to_lowercase();
+    if needle.chars().count() < 2 { return vec![]; }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(home) = dirs::home_dir() else { return vec![] };
+        let mut files: Vec<(PathBuf, &'static str)> = vec![];
+        let mut c = vec![]; collect(&home.join(".claude/projects"), None, &mut c, 0);
+        let mut x = vec![]; collect(&home.join(".codex/sessions"), Some("rollout-"), &mut x, 0);
+        files.extend(c.into_iter().map(|p| (p, "claude")));
+        files.extend(x.into_iter().map(|p| (p, "codex")));
+        files.sort_by_cached_key(|(p, _)| std::cmp::Reverse(mtime(p)));
+        files.truncate(500);
+        let mut hits = vec![];
+        for (p, agent) in files {
+            if hits.len() >= 60 { break; }
+            if p.metadata().map(|m| m.len() > 40_000_000).unwrap_or(true) { continue; }
+            let Ok(f) = File::open(&p) else { continue };
+            let (mut cwd, mut title, mut id, mut found) = (None::<String>, None::<String>, None::<String>, None::<String>);
+            for line in BufReader::new(f).lines().map_while(Result::ok) {
+                let lower_hit = found.is_none() && line.to_lowercase().contains(&needle);
+                if cwd.is_some() && title.is_some() && !lower_hit && found.is_some() { break; }
+                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                let payload = v.get("payload").unwrap_or(&v);
+                if cwd.is_none() { cwd = payload.get("cwd").or_else(|| v.get("cwd")).and_then(|c| c.as_str()).map(str::to_string); }
+                if id.is_none() { id = v.get("sessionId").or_else(|| payload.get("id")).and_then(|c| c.as_str()).map(str::to_string); }
+                let (role, content) = if agent == "claude" {
+                    (v.get("type").and_then(|t| t.as_str()).unwrap_or(""), v.get("message").and_then(|m| m.get("content")))
+                } else {
+                    (payload.get("role").and_then(|t| t.as_str()).unwrap_or(""), payload.get("content"))
+                };
+                if role != "user" && role != "assistant" { continue; }
+                for t in content.map(texts).unwrap_or_default() {
+                    if t.trim_start().starts_with('<') { continue; }
+                    if title.is_none() && role == "user" { title = Some(t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect()); }
+                    if found.is_none() && t.to_lowercase().contains(&needle) { found = Some(snippet(&t, &needle)); }
+                }
+            }
+            if let (Some(snip), Some(id)) = (found, id.or_else(|| p.file_stem().map(|s| s.to_string_lossy().into_owned()))) {
+                hits.push(ChatHit { agent, id, cwd, title: title.unwrap_or_else(|| "Conversation".into()), snippet: snip, updated: mtime(&p) });
+            }
+        }
+        hits
+    }).await.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn snippets_respect_characters() {
+        let s = super::snippet("Şu çalışan ğüncellemeyi değiştir lütfen", "değiştir");
+        assert!(s.contains("değiştir"));
+        let long = "x".repeat(200) + "needle" + &"y".repeat(200);
+        let s = super::snippet(&long, "needle");
+        assert!(s.starts_with('…') && s.ends_with('…') && s.contains("needle"));
+    }
+}

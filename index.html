@@ -13,7 +13,7 @@
         <div id="side-splitter" role="separator" aria-label="Resize sidebar"></div>
         <div class="titlebar" data-tauri-drag-region></div>
         <header id="proj-head">
-          <div id="proj-name"></div>
+          <button id="proj-name" title="Project overview"></button>
           <div id="proj-sub"><button id="proj-path" title="Show in Finder"></button><span id="proj-branch" title="Git branch"></span></div>
         </header>
         <div id="launchers" role="group" aria-label="Open in this project">
@@ -22,9 +22,11 @@
           <button id="btn-term" class="launch icon-only" title="New terminal (⌘T)"><i data-icon="plus"></i></button>
           <button id="btn-history" class="launch icon-only" title="Past Claude and Codex conversations in this project"><i data-icon="history"></i></button>
           <button id="btn-notes" class="launch icon-only" title="Project notes (⌘⇧N)"><i data-icon="notes"></i></button>
+          <button id="btn-secrets" class="launch icon-only" title="Project secrets in the Keychain"><i data-icon="key"></i></button>
         </div>
         <ul id="terms" aria-label="Terminals"></ul>
         <div id="servers" class="hidden" aria-label="Servers running in this project"></div>
+        <button id="git-row" class="git-row hidden" title="Review, commit and push (⌘⇧G)"><i data-icon="repo"></i><span></span></button>
         <div id="commands" aria-label="Saved commands"></div>
         <div id="files-bar">
           <span>Files</span>
@@ -111,6 +113,9 @@
             <select name="restoreSession"><option value="ask">Ask to restore the last session</option><option value="always">Restore the last session</option><option value="never">Start with one terminal</option></select>
           </label>
           <label class="check"><input name="confirmQuit" type="checkbox" /> Ask before quitting while something is running</label>
+          <label class="check"><input name="overviewOnSwitch" type="checkbox" /> Show the project overview when switching to a project</label>
+          <label class="check"><input name="gitPanel" type="checkbox" /> Show changed files and the review panel (⌘⇧G)</label>
+          <label class="check"><input name="promptLibrary" type="checkbox" /> Prompt library (⌘;)</label>
           <p class="help">Fawn <span id="about-version"></span>. Source and releases: <a href="#" id="about-link">github.com/kaan4dev/fawn</a></p>
         </fieldset>
         <footer>

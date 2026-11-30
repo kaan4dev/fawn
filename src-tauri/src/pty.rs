@@ -33,16 +33,23 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-#[tauri::command]
-pub fn pty_spawn(
-    app: AppHandle,
-    state: State<'_, Ptys>,
+/// How to start a terminal.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spawn {
     cols: u16,
     rows: u16,
     cwd: Option<String>,
+    /// Custom login shell; must be listed in /etc/shells.
     shell: Option<String>,
-    on_data: Channel<String>,
-) -> Result<u32, String> {
+    /// Names of project secrets to load from the Keychain, and the project they belong to.
+    secrets: Option<Vec<String>>,
+    secret_root: Option<String>,
+}
+
+#[tauri::command]
+pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: Channel<String>) -> Result<u32, String> {
+    let Spawn { cols, rows, cwd, shell, secrets, secret_root } = opts;
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(err)?;
@@ -60,6 +67,7 @@ pub fn pty_spawn(
         }
         None => CommandBuilder::new_default_prog(),
     };
+    let dir_for_secrets = secret_root.clone();
     let dir = cwd
         .filter(|d| std::path::Path::new(d).is_dir())
         .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()));
@@ -78,6 +86,14 @@ pub fn pty_spawn(
         }
     }
     cmd.env("TERM", "xterm-256color");
+    // Project secrets from the Keychain become environment variables of this terminal only.
+    let mut masks: Vec<String> = vec![];
+    if let (Some(names), Some(root)) = (secrets.as_ref(), dir_for_secrets.as_ref()) {
+        for (k, v) in crate::secrets::load(root, names) {
+            cmd.env(&k, &v);
+            masks.push(v);
+        }
+    }
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "Fawn");
     // Apps launched from Finder get no locale; without it zsh mangles UTF-8 (ç, ş, ğ...).
@@ -111,7 +127,10 @@ pub fn pty_spawn(
                         Err(e) if e.error_len().is_none() => e.valid_up_to(),
                         Err(_) => pending.len(), // truly invalid bytes: let lossy decode handle it
                     };
-                    let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
+                    let mut text = String::from_utf8_lossy(&pending[..valid]).into_owned();
+                    if !masks.is_empty() {
+                        text = crate::secrets::mask(&text, &masks);
+                    }
                     pending.drain(..valid);
                     if !text.is_empty() && on_data.send(text).is_err() {
                         break;

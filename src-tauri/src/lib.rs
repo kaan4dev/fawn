@@ -4,6 +4,8 @@ mod git;
 mod notes;
 mod pty;
 mod quicklook;
+mod search;
+mod secrets;
 mod servers;
 mod sessions;
 
@@ -122,6 +124,12 @@ pub fn run() {
             convert::convert_native,
             notes::apple_notes_sync,
             quicklook::quicklook,
+            search::search_files,
+            search::search_chats,
+            secrets::secret_set,
+            secrets::secret_delete,
+            secrets::secret_copy,
+            secrets::secret_import,
             quicklook::archive_list,
             quicklook::rich_html,
             quicklook::plist_text,
@@ -131,6 +139,12 @@ pub fn run() {
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,
+            git::git_changes,
+            git::git_stage,
+            git::git_discard,
+            git::git_commit,
+            git::git_push,
+            git::git_summary,
             quit_app,
         ])
         .run(tauri::generate_context!())

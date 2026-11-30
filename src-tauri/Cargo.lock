@@ -1122,6 +1122,7 @@ dependencies = [
  "ignore",
  "libproc",
  "portable-pty",
+ "security-framework",
  "serde",
  "serde_json",
  "tauri",

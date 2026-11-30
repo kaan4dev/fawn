@@ -16,6 +16,12 @@ export interface Settings {
   appleNotes: boolean;
   /** On launch: ask whether to bring back the last session, always do, or start fresh. */
   restoreSession: "ask" | "always" | "never";
+  /** Show a "N changes" row that opens the git review panel. */
+  gitPanel: boolean;
+  /** Show the project overview when switching to a project with nothing open. */
+  overviewOnSwitch: boolean;
+  /** ⌘; opens saved prompts. */
+  promptLibrary: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -31,6 +37,9 @@ const DEFAULTS: Settings = {
   shell: "",
   appleNotes: true,
   restoreSession: "ask",
+  gitPanel: true,
+  overviewOnSwitch: true,
+  promptLibrary: true,
 };
 
 const KEY = "fawn.settings.v1";

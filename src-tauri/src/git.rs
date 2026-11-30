@@ -130,6 +130,112 @@ fn web_url(remote: &str) -> Option<String> {
     Some(format!("https://{host}/{path}"))
 }
 
+#[derive(Serialize)]
+pub struct Change {
+    path: String,
+    /// Relative to the repository root, for display.
+    rel: String,
+    status: &'static str,
+    staged: bool,
+}
+
+/// Every changed file with whether it is staged, for the review panel.
+#[tauri::command]
+pub async fn git_changes(path: String) -> Result<Vec<Change>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let top = git(&path, &["rev-parse", "--show-toplevel"]).map(|s| s.trim().to_string()).ok_or("Not a git repository.")?;
+        let out = git(&top, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).ok_or("git status failed.")?;
+        let mut list = vec![];
+        let mut parts = out.split('\0');
+        while let Some(e) = parts.next() {
+            if e.len() < 4 { continue; }
+            let b = e.as_bytes();
+            let k = kind(b[0], b[1]);
+            if k == "renamed" { parts.next(); }
+            let rel = e[3..].to_string();
+            list.push(Change { path: Path::new(&top).join(&rel).to_string_lossy().into_owned(), rel, status: k, staged: b[0] != b' ' && b[0] != b'?' });
+        }
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Git commands the user asked for (stage, commit, push). Unlike the background checks these
+/// run with the repository's own config and hooks, exactly as in a terminal.
+fn user_git(dir: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("/usr/bin/git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    if out.status.success() { Ok(text) } else { Err(text.trim().chars().take(600).collect()) }
+}
+
+#[tauri::command]
+pub async fn git_stage(root: String, paths: Vec<String>, stage: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut args: Vec<&str> = if stage { vec!["add", "--"] } else { vec!["restore", "--staged", "--"] };
+        args.extend(paths.iter().map(String::as_str));
+        user_git(&root, &args).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Throw away the changes to one file. New files go to the Trash rather than being deleted.
+#[tauri::command]
+pub async fn git_discard(root: String, path: String, untracked: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if untracked {
+            let p = Path::new(&path);
+            let trash = dirs::home_dir().ok_or("No home folder.")?.join(".Trash");
+            let name = p.file_name().ok_or("No file name.")?.to_string_lossy().into_owned();
+            let dest = crate::convert::unique(&trash, &name, "trashed");
+            return std::fs::rename(p, dest).map_err(|e| e.to_string());
+        }
+        user_git(&root, &["restore", "--staged", "--worktree", "--source=HEAD", "--", &path]).map(|_| ())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn git_commit(root: String, message: String) -> Result<String, String> {
+    if message.trim().is_empty() { return Err("Write a commit message first.".into()); }
+    tauri::async_runtime::spawn_blocking(move || user_git(&root, &["commit", "-m", &message])).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn git_push(root: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || user_git(&root, &["push"])
+        .map_err(|e| if e.contains("could not read Username") || e.contains("terminal prompts disabled") {
+            "Git needs your credentials. Run git push once in a terminal to sign in.".to_string()
+        } else { e }))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct Summary {
+    branch: Option<String>,
+    changed: usize,
+    ahead: u32,
+    behind: u32,
+    last_subject: Option<String>,
+    /// Seconds since the epoch.
+    last_time: Option<i64>,
+}
+
+/// Branch, pending changes and last commit, for the project overview.
+#[tauri::command]
+pub async fn git_summary(path: String) -> Option<Summary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let top = git(&path, &["rev-parse", "--show-toplevel"])?.trim().to_string();
+        let branch = git(&top, &["branch", "--show-current"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let changed = git(&top, &["status", "--porcelain=v1"]).map(|s| s.lines().count()).unwrap_or(0);
+        let (ahead, behind) = git(&top, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+            .and_then(|s| { let mut it = s.split_whitespace().map(|n| n.parse().unwrap_or(0)); Some((it.next()?, it.next()?)) })
+            .unwrap_or((0, 0));
+        let last = git(&top, &["log", "-1", "--format=%ct%x09%s"]);
+        let (last_time, last_subject) = last.as_deref().and_then(|l| l.trim().split_once('\t'))
+            .map(|(t, s)| (t.parse().ok(), Some(s.to_string()))).unwrap_or((None, None));
+        Some(Summary { branch, changed, ahead, behind, last_subject, last_time })
+    }).await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{risky, web_url};

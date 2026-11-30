@@ -13,6 +13,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { settings, update as updateSettings, onSettings, reset as resetSettings } from "./settings";
+import { createPanels } from "./panels";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 hydrateIcons();
@@ -38,6 +39,24 @@ const preview = {
   showUrl: (url: string) => void loadPreview().then((p) => p.showUrl(url)),
   showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
 };
+
+// ---------- panels: overview, git review, secrets, prompts, search everywhere ----------
+let lastServers: { port: number; command: string; pid: number }[] = [];
+function showPanelChrome(key: string) {
+  app.classList.remove("no-preview");
+  tree.select(null);
+  if (tabs.active && tabs.active.previewPath !== key) { tabs.active.previewPath = key; tabs.save(); }
+  requestAnimationFrame(() => tabs.layout());
+}
+const panels = createPanels({
+  tabs,
+  showCustom: (key, title, tip, build) => { showPanelChrome(key); void loadPreview().then((p) => p.showCustom(key, title, tip, build)); },
+  showTextEditor: (key, title, tip, text, onSave) => { showPanelChrome(key); void loadPreview().then((p) => p.showTextEditor(key, title, tip, text, onSave)); },
+  open: (target, line) => previewOpen(target, line ?? 0),
+  servers: () => lastServers,
+  ago: (ms) => ago(ms),
+});
+const wsByRoot = (root: string) => tabs.workspaces.find((w) => w.root === root) ?? tabs.activeWs;
 
 // Layout: projects (folders) across the top, the current project's terminals down the left.
 let renaming = false;
@@ -89,6 +108,9 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       ...(w.commands.length ? [{ text: "Run", items: w.commands.map((c) => ({ text: c, action: () => tabs.run(c, w) })) }] : []),
       { text: "Save Command…", action: () => { tabs.switchWs(w); saveCommandPrompt(); } },
       { text: "Notes", action: () => { tabs.switchWs(w); openNotes(); } },
+      { text: "Overview", action: () => { tabs.switchWs(w); panels.overview(w); } },
+      { text: "Secrets…", action: () => { tabs.switchWs(w); panels.secrets(w); } },
+      { text: "Review Changes", action: () => { tabs.switchWs(w); panels.review(w); } },
       { text: "Past Conversations…", action: () => pickSession(null, w) },
       null,
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameWs(w, v)) },
@@ -317,6 +339,10 @@ async function showPreview(path: string | null) {
   tree.select(path);
   if (path === preview.path) return;
   if (!path) preview.clear();
+  else if (path.startsWith("overview:")) panels.overview(wsByRoot(path.slice(9)));
+  else if (path.startsWith("git:")) panels.review(wsByRoot(path.slice(4)));
+  else if (path.startsWith("secrets:")) panels.secrets(wsByRoot(path.slice(8)));
+  else if (path === "prompts:") void panels.editPrompts();
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
   else preview.show(path, tree.git.has(path));
@@ -325,7 +351,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:)/.test(target)) {
+  if (line && !/^(https?:|notes:|overview:|git:|secrets:|prompts:)/.test(target)) {
     app.classList.remove("no-preview");
     tree.select(target);
     preview.show(target, tree.git.has(target), false, line);
@@ -389,6 +415,10 @@ async function refreshGit() {
   const st = await invoke<{ root: string | null; branch: string | null; web: string | null; files: Record<string, string> }>("git_status", { path: root });
   if (root !== treeRoot) return;
   tree.setGit(st.files);
+  const n = Object.keys(st.files).length;
+  const row = $("git-row");
+  row.classList.toggle("hidden", !settings.gitPanel || !st.root || !n);
+  row.querySelector("span")!.textContent = `${n} change${n === 1 ? "" : "s"}${st.branch ? ` on ${st.branch}` : ""}`;
   if (st.branch !== gitBranch) { gitBranch = st.branch; $("proj-branch").textContent = st.branch ?? ""; }
   if (st.web !== repoWeb) {
     repoWeb = st.web;
@@ -448,7 +478,13 @@ function saveCommandPrompt() {
     onClose: () => tabs.active?.term.focus(),
   });
 }
-tabs.onSwitch = (t) => showPreview(t.previewPath);
+let lastWsId = -1;
+tabs.onSwitch = (t) => {
+  const switchedProject = t.ws.id !== lastWsId;
+  lastWsId = t.ws.id;
+  if (!t.previewPath && switchedProject && settings.overviewOnSwitch && tabs.tabs.length > 0) return panels.overview(t.ws);
+  void showPreview(t.previewPath);
+};
 
 // ---------- controls ----------
 $("btn-newtab").onclick = addProject;
@@ -464,6 +500,9 @@ for (const kind of ["claude", "codex"] as const) {
 }
 $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
+$("btn-secrets").onclick = () => panels.secrets();
+$("git-row").onclick = () => panels.review();
+$("proj-name").onclick = () => panels.overview();
 $("btn-history").onclick = () => pickSession(null, tabs.activeWs);
 $("proj-path").onclick = () => invoke("reveal_in_finder", { path: tabs.activeWs.root });
 $("btn-hidden").onclick = async () => {
@@ -647,8 +686,10 @@ addEventListener("keydown", (e) => {
   if (e.key === "-") return zoom(-1);
   if (e.key === "0") return updateSettings({ fontSize: 13, previewFontSize: 12 });
   if (e.key === ",") return openSettings();
+  if (e.key === ";") return void panels.prompts();
   switch (e.key.toLowerCase()) {
-    case "f": return openSearch();
+    case "f": return e.shiftKey ? panels.searchEverywhere() : openSearch();
+    case "g": return panels.review();
     case "c": tabs.rawCopy = true; return void document.execCommand("copy");
     case "n": return openNotes();
     case "m": return toggleWide();
@@ -729,6 +770,7 @@ async function refreshServers() {
   const all = await invoke<Server[]>("listening_servers");
   // A server belongs to this project when it runs from inside the project folder.
   const mine = all.filter((s) => s.cwd && (s.cwd === root || s.cwd.startsWith(root + "/")));
+  lastServers = mine;
   const sig = root + "|" + mine.map((s) => `${s.pid}:${s.port}`).join(",");
   if (sig === lastServerSig) return;
   lastServerSig = sig;

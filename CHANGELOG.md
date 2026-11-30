@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Secrets: keep each project's passwords and keys in the macOS Keychain (key button in the sidebar). New terminals of the project get them as environment variables, so scripts and agents use `$DB_PASSWORD` without the value being in a file or in the chat. Values that appear on screen are masked. Import from a `.env` or `credentials.md` file, then move that file to the Trash.
+- Project overview: switching to a project shows where you left off: recent Claude and Codex conversations with Resume, branch and uncommitted changes, open tasks from the notes, running servers and quick commands. Click the project name to see it again.
+- Review changes (⌘⇧G): every changed file with its diff, stage or unstage, discard, commit, push. Optional, in Settings.
+- Prompt library (⌘;): saved prompts with `{{placeholders}}` Fawn asks you to fill in, sent to the current terminal. Edit them as one Markdown page. Optional, in Settings.
+- Search everywhere (⌘⇧F): terminal output of every project, all notes, the current project's files and every past Claude and Codex conversation, in one list.
+
 ## 0.3.3
 
 - Saved commands are now quick commands: a click types them into the current terminal and presses Enter, so `/park` goes straight to the Claude you are looking at. ⌥⌘1–9 sends them from the keyboard; ⌥-click still runs one in a new terminal.
