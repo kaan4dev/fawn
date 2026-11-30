@@ -24,3 +24,25 @@ describe("macOS editing keys in the terminal", () => {
     expect(k("ArrowLeft", { metaKey: true, shiftKey: true })).toBeNull();
   });
 });
+
+import { findPaths } from "../src/tabs";
+describe("paths in terminal output", () => {
+  const line = "  /Users/me/Library/Mobile Documents/com~apple~CloudDocs/t4/credentials.md";
+  it("offers cuts at spaces for absolute paths, longest first", () => {
+    const [f] = findPaths(line, "/cwd", "/Users/me");
+    expect(f.start).toBe(2);
+    expect(f.candidates[0].path).toBe("/Users/me/Library/Mobile Documents/com~apple~CloudDocs/t4/credentials.md");
+    expect(f.candidates.map((c) => c.path)).toContain("/Users/me/Library/Mobile");
+  });
+  it("drops :line and trailing punctuation", () => {
+    const [f] = findPaths("see /tmp/a.py:42.", "/cwd", "/h");
+    expect(f.candidates[0].path).toBe("/tmp/a.py");
+  });
+  it("resolves ~ and relative paths", () => {
+    expect(findPaths("open ~/notes.md", "/cwd", "/h")[0].candidates[0].path).toBe("/h/notes.md");
+    expect(findPaths("error in src/app.ts:12", "/proj", "/h")[0].candidates[0].path).toBe("/proj/src/app.ts");
+  });
+  it("ignores URLs", () => {
+    expect(findPaths("https://example.com/a.js", "/cwd", "/h").filter((f) => f.candidates[0].path.includes("example"))).toEqual([]);
+  });
+});

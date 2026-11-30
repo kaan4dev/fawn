@@ -33,7 +33,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Add a folder as a project; switch with ⌘1–9. Each project remembers its terminals, open folders and preview.
 - As many terminals per project as you like. Rename, reorder by dragging, move one to another project, reopen a closed one with ⌘⇧T.
 - Split view (⌘D) puts two terminals side by side.
-- Saved commands per project (`npm run dev`, `python etl.py --dry-run`) run with one click.
+- Quick commands per project: one click types `/park`, `/clear` or `npm test` into the current terminal and presses Enter; ⌥⌘1–9 does it from the keyboard. ⌥-click runs one in a new terminal instead.
 - A list of the servers running in the project, with their ports. Click to preview, or stop one.
 
 **Claude and Codex**
@@ -68,6 +68,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘T, ⌘W, ⌘⇧T | New, close, reopen terminal |
 | ⌘J | Claude ↔ Codex |
 | ⌘⇧Enter | Ask Claude and Codex together |
+| ⌥⌘1–9 | Send quick command 1–9 to the current terminal |
 | ⌘D, ⌘⇧D | Split view, close split |
 | ⌘P | Go to any terminal |
 | ⌘O | Find a file |

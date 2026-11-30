@@ -85,10 +85,13 @@ pub fn open_url(url: String) -> Result<(), String> {
     std::process::Command::new("/usr/bin/open").arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Which of these paths exist; used to underline file paths printed in the terminal.
+/// For each path: 0 missing, 1 file, 2 folder. Used to make paths printed in the terminal clickable.
 #[tauri::command]
-pub fn paths_exist(paths: Vec<String>) -> Vec<bool> {
-    paths.iter().take(64).map(|p| Path::new(p).is_file()).collect()
+pub fn paths_exist(paths: Vec<String>) -> Vec<u8> {
+    paths.iter().take(128).map(|p| {
+        let p = Path::new(p);
+        if p.is_file() { 1 } else if p.is_dir() { 2 } else { 0 }
+    }).collect()
 }
 
 const MAX_BYTES: u64 = 100 * 1024 * 1024;

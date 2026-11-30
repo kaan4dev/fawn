@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+
+- Saved commands are now quick commands: a click types them into the current terminal and presses Enter, so `/park` goes straight to the Claude you are looking at. ⌥⌘1–9 sends them from the keyboard; ⌥-click still runs one in a new terminal.
+- ⌘-click any file path in the terminal to open it, wherever it is on your Mac: paths with spaces (such as iCloud's "Mobile Documents") and paths wrapped onto the next row now work. Folders open in Finder.
+- The folder button above the file tree now works both ways: it opens the top-level folders, or closes everything that is open.
+- Fawn no longer passes the environment of the app that started it into its terminals. Started from inside Claude Code, Fawn's own Claude sessions used to stop saving their conversations.
+
 ## 0.3.2
 
 - Images open again in every folder: PNG, JPEG, SVG, GIF, WebP, HEIC, TIFF, BMP, ICO, AVIF.

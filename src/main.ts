@@ -412,19 +412,28 @@ function renderCommands() {
   if (sig === lastCmdSig) return;
   lastCmdSig = sig;
   const box = $("commands");
-  box.replaceChildren(...ws.commands.map((cmd) => {
+  box.replaceChildren(...ws.commands.map((cmd, i) => {
     const b = document.createElement("button");
     b.className = "cmd";
-    b.title = `Run “${cmd}” in a new terminal\nRight-click to remove`;
+    b.title = `Send “${cmd}” to the current terminal and press Enter${i < 9 ? ` (⌥⌘${i + 1})` : ""}\n⌥-click runs it in a new terminal. Right-click for more.`;
     b.innerHTML = `${icon("play", 10)}<span></span>`;
     b.querySelector("span")!.textContent = cmd;
-    b.onclick = () => tabs.run(cmd);
-    b.oncontextmenu = (e) => { e.preventDefault(); popup([{ text: "Run", action: () => tabs.run(cmd) }, { text: "Remove Command", action: () => tabs.removeCommand(cmd) }]); };
+    b.onmousedown = (e) => e.preventDefault(); // keep focus in the terminal
+    b.onclick = (e) => (e.altKey ? tabs.run(cmd) : tabs.send(cmd));
+    b.oncontextmenu = (e) => {
+      e.preventDefault();
+      popup([
+        { text: "Send to Current Terminal", action: () => tabs.send(cmd) },
+        { text: "Run in New Terminal", action: () => tabs.run(cmd) },
+        null,
+        { text: "Remove Command", action: () => tabs.removeCommand(cmd) },
+      ]);
+    };
     return b;
   }));
   const add = document.createElement("button");
   add.className = "cmd add";
-  add.title = "Save a command for this project";
+  add.title = "Save a quick command for this project, like /park for Claude";
   add.innerHTML = `${icon("plus", 10)}<span>${ws.commands.length ? "" : "Save a command"}</span>`;
   add.onclick = saveCommandPrompt;
   box.appendChild(add);
@@ -432,8 +441,8 @@ function renderCommands() {
 function saveCommandPrompt() {
   const ws = tabs.activeWs;
   palette.openPrompt({
-    placeholder: "Command to save, e.g. npm run dev",
-    hint: `Saved in ${ws.name}. Runs in a new terminal from the project folder.`,
+    placeholder: "Quick command, e.g. /park or npm test",
+    hint: `Saved in ${ws.name}. Click sends it to the current terminal and presses Enter; ⌥-click runs it in a new terminal.`,
     multiline: false,
     onSubmit: (v) => tabs.saveCommand(v, ws),
     onClose: () => tabs.active?.term.focus(),
@@ -462,8 +471,13 @@ $("btn-hidden").onclick = async () => {
   $("btn-hidden").classList.toggle("on", tree.hidden);
   $("btn-hidden").title = tree.hidden ? "Hide hidden files" : "Show hidden files";
 };
-$("btn-collapse").onclick = () => tree.collapseAll();
-tree.onExpandChange = () => tabs.save();
+const syncCollapse = () => {
+  const b = $("btn-collapse");
+  b.title = tree.anyOpen ? "Collapse all folders" : "Expand top-level folders";
+  b.classList.toggle("on", tree.anyOpen);
+};
+$("btn-collapse").onclick = () => void tree.toggleAll();
+tree.onExpandChange = () => { tabs.save(); syncCollapse(); };
 tree.onFile = (p) => previewOpen(p);
 tree.onInsert = (p) => tabs.insert(quotePath(p) + " ");
 tree.onContext = async (_e, p, dir) => {
@@ -623,6 +637,10 @@ addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (e.ctrlKey && e.key === "Tab") return tabs.cycle(e.shiftKey);
   if (e.key === "Enter") return askBothPrompt();
+  if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
+    const cmd = tabs.activeWs.commands[Number(e.code.slice(5)) - 1];
+    return void (cmd && tabs.send(cmd));
+  }
   if (e.ctrlKey && /^Digit[1-9]$/.test(e.code)) return tabs.byIndex(Number(e.code.slice(5)) - 1);
   if (/^Digit[1-9]$/.test(e.code)) return tabs.wsByIndex(Number(e.code.slice(5)) - 1);
   if (["=", "+"].includes(e.key)) return zoom(1);

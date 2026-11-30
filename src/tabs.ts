@@ -75,8 +75,63 @@ const THEME = {
 
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|tcsh|nu)$/;
 const LOCAL_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{2,5})?(?:\/[^\s"'<>\x1b]*)?/g;
-/** A path-looking token, optionally followed by :line[:col]. */
-const FILE_PATH = /(?<![\w/~.-])((?:~|\.{1,2})?\/?[\w@+-][\w@.+\/-]*\.[A-Za-z0-9]{1,10}|(?:~|\.{1,2})?\/[\w@.+\/-]+)(?::(\d+))?(?::\d+)?/g;
+
+/**
+ * The logical line around screen row `row` (0-based): rows the terminal soft-wrapped, plus rows
+ * an app hard-wrapped at the right edge (their left margin dropped). `range` maps text offsets
+ * back to 1-based cell positions for xterm links.
+ */
+function logicalLine(term: Terminal, row: number) {
+  const buf = term.buffer.active;
+  const text = (r: number) => buf.getLine(r)?.translateToString(true) ?? "";
+  const continues = (r: number) => !!buf.getLine(r)?.isWrapped || (r > 0 && text(r - 1).length >= term.cols - 2 && text(r).trim() !== "");
+  let start = row;
+  while (start > 0 && row - start < 12 && continues(start)) start--;
+  let end = row;
+  while (end - row < 12 && end + 1 < buf.length && continues(end + 1)) end++;
+  const segs: { y: number; x0: number; off: number; len: number }[] = [];
+  let out = "";
+  for (let r = start; r <= end; r++) {
+    let t = text(r);
+    let x0 = 0;
+    if (r > start && !buf.getLine(r)?.isWrapped) { x0 = t.length - t.trimStart().length; t = t.trimStart(); }
+    segs.push({ y: r + 1, x0, off: out.length, len: t.length });
+    out += t;
+  }
+  const at = (o: number, isEnd: boolean) => {
+    for (const sg of segs) if (o >= sg.off && (o < sg.off + sg.len || (isEnd && o === sg.off + sg.len))) return { x: sg.x0 + (o - sg.off) + (isEnd ? 0 : 1), y: sg.y };
+    return null;
+  };
+  return {
+    text: out,
+    range: (a: number, b: number) => { const s = at(a, false), e = at(b, true); return s && e ? { start: s, end: e } : null; },
+  };
+}
+
+/** Path-looking spans in a line, each with the candidate lengths worth checking on disk. */
+export function findPaths(line: string, cwd: string, home: string) {
+  const out: { start: number; candidates: { path: string; len: number }[] }[] = [];
+  const abs = (p: string) => (p.startsWith("~/") ? home + p.slice(1) : p.startsWith("/") ? p : `${cwd}/${p.replace(/^\.\//, "")}`);
+  const taken = new Set<number>();
+  // Absolute paths may contain spaces: try every cut at a space, longest first is decided later.
+  for (const m of line.matchAll(/(^|[\s'"`(\[<=])((?:~\/|\/)(?!\/)[^'"`<>|]*)/g)) {
+    const start = m.index! + m[1].length;
+    let body = m[2].replace(/\s+$/, "");
+    body = body.replace(/[.,;)\]]+$/, "").replace(/:\d+(?::\d+)?$/, "").replace(/[.,;:)\]]+$/, "");
+    if (body.length < 2) continue;
+    const cuts = [body.length];
+    for (let i = body.length - 1; i > 0 && cuts.length < 8; i--) if (body[i] === " ") cuts.push(i);
+    const candidates = cuts.map((len) => body.slice(0, len).replace(/[.,;:)\]]+$/, "")).filter((c) => c.length > 1)
+      .map((c) => ({ path: abs(c), len: c.length }));
+    if (candidates.length) { out.push({ start, candidates }); taken.add(start); }
+  }
+  // Relative paths like src/app.ts:42 (no spaces).
+  for (const m of line.matchAll(/(?<![\w/~.-])((?:\.{1,2}\/)?[\w@+-][\w@.+\/-]*\.[A-Za-z0-9]{1,10})(?=$|[\s:'"`),;\]])/g)) {
+    if (taken.has(m.index!) || /^https?:/.test(m[1]) || !m[1].includes("/") && !/\.\w+$/.test(m[1])) continue;
+    out.push({ start: m.index!, candidates: [{ path: abs(m[1]), len: m[1].length }] });
+  }
+  return out.slice(0, 16);
+}
 
 /** Selected text with the smart-copy fixes applied. */
 function smartSelection(term: Terminal): string {
@@ -361,25 +416,38 @@ export class Tabs {
     const { term, el } = tab;
     // URLs: ⌘-click. Local dev servers open in the preview, everything else in the browser.
     term.loadAddon(new WebLinksAddon((e, uri) => { if (e.metaKey) this.onLink(uri, e.altKey); }));
-    // File paths like src/app.ts:42 — ⌘-click previews the file at that line.
+    // File paths — ⌘-click opens the file in the preview (at its line), or a folder in Finder.
+    // Works for absolute paths with spaces and for paths wrapped onto the next row.
     term.registerLinkProvider({
       provideLinks: async (y, done) => {
-        const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
-        const found: { text: string; x: number; path: string; line: number }[] = [];
-        for (const m of line.matchAll(FILE_PATH)) {
-          const raw = m[1];
-          if (/^https?:/.test(raw) || !/[./]/.test(raw)) continue;
-          const abs = raw.startsWith("/") ? raw : raw.startsWith("~/") ? homeDir + raw.slice(1) : `${tab.cwd}/${raw.replace(/^\.\//, "")}`;
-          found.push({ text: m[0], x: m.index!, path: abs, line: Number(m[2] ?? 0) });
-        }
+        const logical = logicalLine(term, y - 1);
+        const found = findPaths(logical.text, tab.cwd, homeDir);
         if (!found.length) return done(undefined);
-        const exists = await invoke<boolean[]>("paths_exist", { paths: found.map((f) => f.path) });
-        done(found.filter((_, i) => exists[i]).map((f) => ({
-          text: f.text,
-          range: { start: { x: f.x + 1, y }, end: { x: f.x + f.text.length, y } },
-          decorations: { pointerCursor: true, underline: true },
-          activate: (e: MouseEvent) => { if (e.metaKey) this.onFileLink(f.path, f.line); },
-        })));
+        const kinds = await invoke<number[]>("paths_exist", { paths: found.flatMap((f) => f.candidates.map((c) => c.path)) });
+        const links: import("@xterm/xterm").ILink[] = [];
+        let k = 0;
+        for (const f of found) {
+          // Longest candidate that exists wins ("Mobile Documents/…" over "Mobile").
+          let best: { path: string; len: number; kind: number } | null = null;
+          for (const c of f.candidates) { const kind = kinds[k++]; if (kind && (!best || c.len > best.len)) best = { ...c, kind }; }
+          if (!best) continue;
+          const tail = logical.text.slice(f.start + best.len).match(/^:(\d+)(?::\d+)?/);
+          const len = best.len + (tail ? tail[0].length : 0);
+          const range = logical.range(f.start, f.start + len);
+          if (!range || range.start.y > y || range.end.y < y) continue;
+          const target = best;
+          links.push({
+            text: logical.text.slice(f.start, f.start + len),
+            range,
+            decorations: { pointerCursor: true, underline: true },
+            activate: (e: MouseEvent) => {
+              if (!e.metaKey) return;
+              if (target.kind === 2) invoke("reveal_in_finder", { path: target.path });
+              else this.onFileLink(target.path, tail ? Number(tail[1]) : 0);
+            },
+          });
+        }
+        done(links.length ? links : undefined);
       },
     });
     // Copy: rebuild hard-wrapped lines and drop the UI's margin (see copy.ts).
@@ -487,6 +555,17 @@ export class Tabs {
     this.activate(c);
     this.sendPrompt(c, text);
     this.sendPrompt(x, text);
+  }
+
+  /** Type a saved command into the current terminal and press Enter (e.g. /park into Claude). */
+  send(cmd: string) {
+    const t = this.active;
+    if (!t) return;
+    // Typed, not pasted, so agents treat a leading "/" as a slash command; Enter a moment later
+    // lets their input settle first.
+    invoke("pty_write", { id: t.ptyId, data: cmd });
+    setTimeout(() => invoke("pty_write", { id: t.ptyId, data: "\r" }), 80);
+    t.term.focus();
   }
 
   /** Run a saved command in a new terminal named after it. */
@@ -763,6 +842,7 @@ export function macEditKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "altKey" |
 
 /** Shortcuts the app owns; xterm must not swallow them. */
 export function isAppShortcut(e: KeyboardEvent): boolean {
+  if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
   if (e.metaKey && e.shiftKey && ["c", "n", "m"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide preview
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).

@@ -93,7 +93,18 @@ export class FileTree {
     this.render(true);
   }
 
-  collapseAll() { this.expanded.clear(); this.onExpandChange(); this.render(true); }
+  /** Collapse everything when folders are open; otherwise open every top-level folder. */
+  async toggleAll() {
+    if (this.expanded.size) this.expanded.clear();
+    else {
+      const top = (this.kids.get(this.root) ?? []).filter((e) => e.dir).slice(0, 40);
+      await Promise.all(top.map((e) => (this.kids.has(e.path) ? null : this.load(e.path))));
+      top.forEach((e) => this.expanded.add(e.path));
+    }
+    this.onExpandChange();
+    this.render(true);
+  }
+  get anyOpen() { return this.expanded.size > 0; }
 
   async setHidden(on: boolean) { this.hidden = on; this.kids.clear(); await this.reload(true); }
 

@@ -66,6 +66,17 @@ pub fn pty_spawn(
     if let Some(d) = dir {
         cmd.cwd(d);
     }
+    // Fawn may have been started from inside another tool's terminal (an AI agent, VS Code,
+    // iTerm). Its session markers and tokens must not leak into Fawn's shells: Claude Code, for
+    // one, would think it is a child session and stop saving its conversations.
+    for (key, _) in std::env::vars_os() {
+        let k = key.to_string_lossy();
+        if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || k.starts_with("VSCODE_") || k.starts_with("ITERM")
+            || k.starts_with("TERM_SESSION") || k == "TERM_PROGRAM_VERSION" || k.starts_with("WARP_") || k.starts_with("GHOSTTY")
+            || k == "__CFBundleIdentifier" || k == "TMUX" || k == "TMUX_PANE" || k == "STY" {
+            cmd.env_remove(&key);
+        }
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "Fawn");
