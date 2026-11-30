@@ -195,7 +195,7 @@ fn serve(app: AppHandle, server: Arc<tiny_http::Server>, token: String, pending:
         let mut raw = String::new();
         if req.as_reader().take(64 * 1024).read_to_string(&mut raw).is_err() { let _ = req.respond(json(400, "{}".into())); continue; }
         let Ok(parsed) = serde_json::from_str::<Req>(&raw) else { let _ = req.respond(json(400, "{}".into())); continue; };
-        if !["state", "tail", "send", "key", "command"].contains(&parsed.action.as_str()) { let _ = req.respond(json(400, "{}".into())); continue; }
+        if !["state", "tail", "send", "key", "command", "agent"].contains(&parsed.action.as_str()) { let _ = req.respond(json(400, "{}".into())); continue; }
         let id = next_id; next_id += 1;
         let (tx, rx) = mpsc::channel();
         pending.lock().unwrap().insert(id, tx);

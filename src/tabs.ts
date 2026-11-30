@@ -84,6 +84,47 @@ const THEME = {
 }
 
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|tcsh|nu)$/;
+
+/** xterm's 256-colour palette with Fawn's own first 16 colours. */
+const PALETTE: string[] = (() => {
+  const base = [THEME.black, THEME.red, THEME.green, THEME.yellow, THEME.blue, THEME.magenta, THEME.cyan, THEME.white,
+    THEME.brightBlack, THEME.brightRed, THEME.brightGreen, THEME.brightYellow, THEME.brightBlue, THEME.brightMagenta, THEME.brightCyan, THEME.brightWhite];
+  const lv = [0, 95, 135, 175, 215, 255];
+  const hex = (r: number, g: number, b: number) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  for (let i = 0; i < 216; i++) base.push(hex(lv[Math.floor(i / 36)], lv[Math.floor(i / 6) % 6], lv[i % 6]));
+  for (let i = 0; i < 24; i++) { const v = 8 + i * 10; base.push(hex(v, v, v)); }
+  return base;
+})();
+
+/** A run of same-styled text: [text, colour or "" for default, 1 if bold, 1 if dim]. */
+export type Seg = [string, string, number, number];
+
+/** The last `n` screen rows with their colours, for the phone. */
+export function colorLines(term: Terminal, n: number): Seg[][] {
+  const buf = term.buffer.active;
+  const out: Seg[][] = [];
+  const cell = buf.getNullCell();
+  for (let y = Math.max(0, buf.length - n); y < buf.length; y++) {
+    const line = buf.getLine(y);
+    if (!line) continue;
+    const segs: Seg[] = [];
+    const width = line.translateToString(true).length;
+    for (let x = 0; x < width; x++) {
+      line.getCell(x, cell);
+      if (cell.getWidth() === 0) continue;
+      const ch = cell.getChars() || " ";
+      const c = cell.getFgColor();
+      const fg = cell.isFgRGB() ? "#" + c.toString(16).padStart(6, "0") : cell.isFgPalette() ? PALETTE[c] ?? "" : "";
+      const bold = cell.isBold() ? 1 : 0, dim = cell.isDim() ? 1 : 0;
+      const last = segs[segs.length - 1];
+      if (last && last[1] === fg && last[2] === bold && last[3] === dim) last[0] += ch;
+      else segs.push([ch, fg, bold, dim]);
+    }
+    out.push(segs);
+  }
+  while (out.length && !out[out.length - 1].some((s) => s[0].trim())) out.pop();
+  return out;
+}
 const LOCAL_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{2,5})?(?:\/[^\s"'<>\x1b]*)?/g;
 
 /**

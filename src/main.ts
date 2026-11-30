@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
-import { Tabs, Tab, Workspace, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename } from "./tabs";
+import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename } from "./tabs";
 import { FileTree } from "./explorer";
 import type { Preview } from "./preview";
 import { icon, hydrateIcons } from "./icons";
@@ -868,7 +868,7 @@ tabs.onFinished = (t, files, queueDone) => {
 
 // ---------- phone control: answer requests relayed by the Rust server ----------
 interface RemoteAsk { id: number; action: string; body: string }
-const KEYS: Record<string, string> = { enter: "\r", esc: "\x1b", up: "\x1b[A", "ctrl-c": "\x03" };
+const KEYS: Record<string, string> = { enter: "\r", esc: "\x1b", up: "\x1b[A", down: "\x1b[B", tab: "\t", "ctrl-c": "\x03" };
 function phoneStatus(t: Tab) {
   if (performance.now() - t.lastOutput < 1500) return "busy";
   return t.unseen ? "ready" : "";
@@ -879,18 +879,31 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   try { b = JSON.parse(body || "{}"); } catch { /* empty */ }
   const tab = b.key !== undefined ? tabs.tabs.find((t) => t.key === Number(b.key)) : undefined;
   if (action === "state") {
-    return reply(200, { projects: tabs.workspaces.map((w) => ({
-      name: w.name, commands: w.commands,
-      terminals: tabs.wsTabs(w).map((t) => ({ key: t.key, title: tabs.title(t), cwd: pretty(t.cwd), status: phoneStatus(t), queue: t.queue?.items.length ? `${Math.min(t.queue.done, t.queue.items.length)}/${t.queue.items.length}` : "" })),
-    })) });
+    return reply(200, {
+      active: tabs.workspaces.indexOf(tabs.activeWs),
+      projects: tabs.workspaces.map((w) => ({
+        name: w.name, path: pretty(w.root), commands: w.commands,
+        terminals: tabs.wsTabs(w).map((t) => ({
+          key: t.key, title: tabs.title(t), kind: tabs.effectiveKind(t), cwd: pretty(t.cwd), status: phoneStatus(t),
+          queue: t.queue?.items.length ? `${Math.min(t.queue.done, t.queue.items.length)}/${t.queue.items.length}` : "",
+          changed: t.lastRun?.files.length ?? 0,
+        })),
+      })),
+    });
+  }
+  if (action === "agent" && (b.kind === "claude" || b.kind === "codex") && Number.isInteger(b.project)) {
+    const ws = tabs.workspaces[b.project];
+    if (!ws) return reply(404, { error: "That project is closed." });
+    // Go to the project's agent, or start one, then answer with its terminal.
+    void tabs.goAI(b.kind, false, ws).then(() => {
+      const t = ws.mru.find((x) => tabs.effectiveKind(x) === b.kind);
+      reply(200, { key: t?.key ?? null });
+    });
+    return;
   }
   if (!tab) return reply(404, { error: "That terminal is closed." });
   if (action === "tail") {
-    const buf = tab.term.buffer.active;
-    const lines: string[] = [];
-    for (let y = Math.max(0, buf.length - 120); y < buf.length; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
-    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-    return reply(200, { title: `${tabs.title(tab)} in ${tab.ws.name}`, status: phoneStatus(tab), lines: lines.slice(-90) });
+    return reply(200, { title: tabs.title(tab), project: tab.ws.name, kind: tabs.effectiveKind(tab), status: phoneStatus(tab), lines: colorLines(tab.term, 140) });
   }
   if (action === "send" && typeof b.text === "string" && b.text.length <= 20000) {
     if (b.enter) tabs.sendPrompt(tab, b.text); else invoke("pty_write", { id: tab.ptyId, data: b.text });

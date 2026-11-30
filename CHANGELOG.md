@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- The phone page is now Fawn on the phone: projects along the top, Claude and Codex buttons that open or start the project's agent, terminals with their icons, status and queue progress, and a terminal screen with Fawn's colours, a strip to switch terminals, quick commands, Enter, Esc, arrows, Tab and ⌃C, and a message box. Swipe from the left edge to go back.
+
 ## 0.5.1
 
 - Phone control from anywhere: when Tailscale runs on the Mac, the pairing code uses its address, so the phone reaches Fawn over mobile data or any Wi-Fi. Without Tailscale it keeps working on the same Wi-Fi.

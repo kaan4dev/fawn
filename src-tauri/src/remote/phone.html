@@ -2,137 +2,269 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Fawn">
 <meta name="theme-color" content="#17181b">
 <title>Fawn</title>
 <style>
-  :root { --ink:#17181b; --panel:#1f2024; --raise:#2a2b30; --text:#e7e5e1; --muted:#9a9893; --faint:#66645f; --hair:rgba(255,255,255,.08); --signal:#f5b94a; }
+  /* Fawn, on the phone: the same graphite, the same single amber signal, iOS type. */
+  :root {
+    --ink:#17181b; --panel:#1c1d21; --raise:#26272c; --select:rgba(255,255,255,.085);
+    --text:#e7e5e1; --muted:#8e8c88; --faint:#5d5c59; --hair:rgba(255,255,255,.075);
+    --signal:#f5b94a; --claude:#e7e5e1; --mono:"SF Mono", ui-monospace, Menlo, monospace;
+    --top: env(safe-area-inset-top); --bottom: env(safe-area-inset-bottom);
+  }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin: 0; background: var(--ink); color: var(--text); font: 16px/1.4 -apple-system, system-ui, sans-serif; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-  header { display: flex; align-items: center; gap: 10px; padding: 14px 18px 8px; }
-  header h1 { font-size: 22px; margin: 0; flex: 1; letter-spacing: -.01em; }
-  header .state { font-size: 13px; color: var(--muted); }
-  button { font: inherit; color: inherit; background: var(--raise); border: 0; border-radius: 10px; padding: 9px 14px; }
+  html, body { margin: 0; height: 100%; background: var(--ink); color: var(--text); font: 16px/1.35 -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+  svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+  #term { transform: translateX(100%); background: var(--ink); }
+  body.in-term #home { transform: translateX(-28%); }
+  body.in-term #term { transform: none; }
+  @media (prefers-reduced-motion: reduce) { .screen { transition: none; } }
+
+  /* --- home --- */
+  .projects { display: flex; gap: 6px; overflow-x: auto; padding: calc(var(--top) + 10px) 14px 10px; scrollbar-width: none; flex: none; border-bottom: 1px solid var(--hair); background: rgba(23,24,27,.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+  .projects::-webkit-scrollbar { display: none; }
+  .proj { flex: none; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: 10px; color: var(--muted); font-weight: 500; font-size: 15px; }
+  .proj.on { background: var(--raise); color: var(--text); }
+  .proj .sig { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 3px rgba(245,185,74,.18); }
+  .home-body { flex: 1; overflow-y: auto; padding: 18px 16px calc(var(--bottom) + 24px); -webkit-overflow-scrolling: touch; }
+  h1 { font-size: 30px; font-weight: 700; letter-spacing: -.02em; margin: 2px 4px 2px; }
+  .path { color: var(--faint); font-size: 13px; margin: 0 4px 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agents { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 22px; }
+  .agent { display: flex; align-items: center; justify-content: center; gap: 8px; height: 48px; border-radius: 13px; background: rgba(255,255,255,.04); box-shadow: inset 0 0 0 1px var(--hair); font-weight: 600; font-size: 16px; }
+  .agent:active { background: var(--select); }
+  .label { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 4px 8px; }
+  .list { background: var(--panel); border-radius: 14px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 14px 14px; min-height: 58px; }
+  .row + .row { box-shadow: inset 0 1px 0 var(--hair); }
+  .row:active { background: var(--select); }
+  .row .glyph { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--raise); color: var(--muted); flex: none; }
+  .row .text { flex: 1; min-width: 0; }
+  .row .text b { display: block; font-weight: 600; font-size: 16px; }
+  .row .text small { display: block; font-size: 13px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chev { color: var(--faint); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.busy { background: var(--muted); animation: breathe 1.4s ease-in-out infinite; }
+  .dot.ready { background: var(--signal); box-shadow: 0 0 0 4px rgba(245,185,74,.16); }
+  @keyframes breathe { 50% { opacity: .25; } }
+  .empty { color: var(--faint); text-align: center; padding: 26px 18px; font-size: 15px; line-height: 1.5; }
+  .status { position: fixed; left: 50%; bottom: calc(var(--bottom) + 14px); transform: translateX(-50%); background: rgba(40,41,46,.96); color: var(--text); font-size: 13px; padding: 8px 14px; border-radius: 20px; box-shadow: 0 8px 30px rgba(0,0,0,.4); display: none; z-index: 9; }
+  .status.on { display: block; }
+
+  /* --- terminal --- */
+  .bar { flex: none; display: flex; align-items: center; gap: 10px; padding: calc(var(--top) + 8px) 12px 8px; background: rgba(23,24,27,.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1px solid var(--hair); }
+  .back { display: flex; align-items: center; color: var(--muted); padding: 6px 4px; font-size: 16px; }
+  .bar .title { flex: 1; min-width: 0; text-align: center; }
+  .bar .title b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .title small { display: block; font-size: 12px; color: var(--faint); }
+  .bar .spacer { width: 52px; display: flex; justify-content: flex-end; }
+  .switch { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; scrollbar-width: none; border-bottom: 1px solid var(--hair); }
+  .switch::-webkit-scrollbar { display: none; }
+  .switch button { flex: none; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 14px; color: var(--muted); }
+  .switch button.on { background: var(--raise); color: var(--text); }
+  pre { flex: 1; margin: 0; padding: 12px 12px 18px; overflow: auto; font: 12px/1.42 var(--mono); white-space: pre-wrap; word-break: break-word; color: #e7e5e1; -webkit-overflow-scrolling: touch; }
+  pre .b { font-weight: 700; } pre .d { opacity: .55; }
+  .dock { flex: none; background: rgba(23,24,27,.96); border-top: 1px solid var(--hair); padding: 8px 0 calc(var(--bottom) + 8px); }
+  .chips, .keys { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 8px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar, .keys::-webkit-scrollbar { display: none; }
+  .chips button { flex: none; height: 32px; padding: 0 12px; border-radius: 9px; font: 13px var(--mono); color: var(--muted); box-shadow: inset 0 0 0 1px var(--hair); background: rgba(255,255,255,.035); }
+  .keys button { flex: 1; min-width: 52px; height: 36px; border-radius: 9px; background: var(--raise); font-size: 14px; color: var(--text); }
+  .keys button.stop { color: #e8776f; }
+  .compose { display: flex; gap: 8px; align-items: flex-end; padding: 0 12px; }
+  textarea { flex: 1; resize: none; min-height: 42px; max-height: 150px; background: var(--panel); color: var(--text); border: 1px solid var(--hair); border-radius: 13px; padding: 10px 12px; font: 16px -apple-system, sans-serif; outline: none; }
+  textarea:focus { border-color: rgba(255,255,255,.2); }
+  .send { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--ink); flex: none; }
+  .send:disabled { opacity: .35; }
   button:active { opacity: .7; }
-  .back { background: none; padding: 6px 0; color: var(--muted); }
-  h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 18px 6px; }
-  .term { display: flex; align-items: center; gap: 12px; margin: 0 12px; padding: 13px 12px; border-radius: 12px; }
-  .term:active { background: var(--panel); }
-  .term + .term { border-top: 1px solid var(--hair); }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
-  .dot.busy { background: var(--muted); animation: b 1.4s infinite; }
-  .dot.ready { background: var(--signal); box-shadow: 0 0 0 4px rgba(245,185,74,.18); }
-  @keyframes b { 50% { opacity: .25; } }
-  .name { flex: 1; min-width: 0; }
-  .name b { display: block; font-weight: 600; }
-  .name small { display: block; color: var(--faint); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tag { font-size: 12px; color: var(--muted); }
-  #detail { display: none; flex-direction: column; height: 100dvh; }
-  #detail.on { display: flex; }
-  #list.off { display: none; }
-  .dhead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--hair); }
-  .dhead .title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  pre { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #d3d0ca; }
-  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; }
-  .chips button { font: 13px ui-monospace, Menlo, monospace; padding: 7px 11px; white-space: nowrap; flex: none; }
-  .keys { display: flex; gap: 6px; padding: 8px 12px 0; }
-  .keys button { flex: 1; font-size: 14px; padding: 8px 0; }
-  .compose { display: flex; gap: 8px; padding: 8px 12px 12px; align-items: flex-end; }
-  textarea { flex: 1; resize: none; min-height: 44px; max-height: 140px; background: var(--panel); color: var(--text); border: 1px solid var(--hair); border-radius: 12px; padding: 11px 12px; font: 16px -apple-system, sans-serif; outline: none; }
-  .send { background: var(--text); color: var(--ink); font-weight: 600; }
-  .msg { margin: 40px 24px; color: var(--muted); text-align: center; line-height: 1.5; }
 </style>
 </head>
 <body>
-<div id="list">
-  <header><h1>Fawn</h1><span class="state" id="state">Connecting…</span></header>
-  <div id="projects"></div>
-</div>
-<div id="detail">
-  <div class="dhead"><button class="back" id="back">‹ Back</button><span class="title" id="dtitle"></span><span class="dot" id="ddot"></span></div>
-  <pre id="tail"></pre>
-  <div class="chips" id="chips"></div>
-  <div class="keys">
-    <button data-key="enter">Enter</button><button data-key="esc">Esc</button><button data-key="up">↑</button><button data-key="ctrl-c">Stop ⌃C</button>
+<section class="screen" id="home">
+  <nav class="projects" id="projects" aria-label="Projects"></nav>
+  <div class="home-body">
+    <h1 id="pname">Fawn</h1>
+    <div class="path" id="ppath"></div>
+    <div class="agents">
+      <button class="agent" data-agent="claude"><svg class="ic" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/></svg>Claude</button>
+      <button class="agent" data-agent="codex"><svg class="ic" viewBox="0 0 16 16"><path d="M3 5l3 3-3 3"/><path d="M8 11.5h5"/></svg>Codex</button>
+    </div>
+    <div class="label">Terminals</div>
+    <div class="list" id="terms"></div>
   </div>
-  <div class="compose"><textarea id="text" rows="1" placeholder="Message or command"></textarea><button class="send" id="send">Send</button></div>
-</div>
+</section>
+
+<section class="screen" id="term" aria-hidden="true">
+  <header class="bar">
+    <button class="back" id="back"><svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+    <div class="title"><b id="ttitle"></b><small id="tsub"></small></div>
+    <div class="spacer"><span class="dot" id="tdot"></span></div>
+  </header>
+  <nav class="switch" id="switch" aria-label="Terminals in this project"></nav>
+  <pre id="out" aria-live="polite"></pre>
+  <div class="dock">
+    <div class="chips" id="chips"></div>
+    <div class="keys">
+      <button data-key="enter">Enter</button><button data-key="esc">Esc</button><button data-key="up">↑</button><button data-key="down">↓</button><button data-key="tab">Tab</button><button data-key="ctrl-c" class="stop">⌃C</button>
+    </div>
+    <div class="compose">
+      <textarea id="text" rows="1" placeholder="Message" autocapitalize="sentences"></textarea>
+      <button class="send" id="send" aria-label="Send" disabled><svg class="ic" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg></button>
+    </div>
+  </div>
+</section>
+<div class="status" id="status"></div>
+
 <script>
-  // The pairing token arrives in the link's #fragment (never sent to a server log) and stays on this phone.
+  // The pairing key arrives in the link's #fragment and is kept on this phone only.
   if (location.hash.length > 10) { localStorage.setItem("fawn-token", location.hash.slice(1)); history.replaceState(null, "", "/"); }
   const token = localStorage.getItem("fawn-token") || "";
   const $ = (id) => document.getElementById(id);
-  let current = null, timer = 0, state = null;
+  const ICON = {
+    claude: '<svg class="ic" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/></svg>',
+    codex: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 5l3 3-3 3"/><path d="M8 11.5h5"/></svg>',
+    shell: '<svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8 10h3"/></svg>',
+    chev: '<svg class="ic chev" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></svg>',
+  };
+  let state = null, project = Number(localStorage.getItem("fawn-project") || 0), current = null, timer = 0;
 
+  function toast(text, ms = 2200) { const s = $("status"); s.textContent = text; s.classList.add("on"); clearTimeout(toast.t); if (ms) toast.t = setTimeout(() => s.classList.remove("on"), ms); }
   async function api(action, body = {}) {
     const r = await fetch("/api", { method: "POST", headers: { "X-Fawn-Token": token, "Content-Type": "application/json" }, body: JSON.stringify({ action, body }) });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || "Fawn is not reachable.");
+    if (!r.ok) throw new Error(data.error || "Fawn is not reachable. Is the Mac awake and Fawn open?");
     return data;
   }
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
-  async function refreshList() {
+  function drawHome() {
+    const nav = $("projects");
+    nav.replaceChildren(...state.projects.map((p, i) => {
+      const b = el("button", "proj" + (i === project ? " on" : ""), p.name);
+      if (i !== project && p.terminals.some((t) => t.status === "ready")) b.appendChild(el("span", "sig"));
+      b.onclick = () => { project = i; localStorage.setItem("fawn-project", i); drawHome(); };
+      return b;
+    }));
+    const p = state.projects[project];
+    if (!p) { $("pname").textContent = "Fawn"; $("terms").replaceChildren(el("div", "empty", "No projects are open in Fawn.")); return; }
+    $("pname").textContent = p.name;
+    $("ppath").textContent = p.path;
+    const list = $("terms");
+    list.replaceChildren(...p.terminals.map((t) => {
+      const row = el("button", "row");
+      row.style.width = "100%";
+      const g = el("span", "glyph"); g.innerHTML = ICON[t.kind] || ICON.shell;
+      const text = el("span", "text"); text.append(el("b", "", t.title), el("small", "", t.changed ? `${t.cwd} · changed ${t.changed} file${t.changed === 1 ? "" : "s"}` : t.cwd));
+      row.append(g, text);
+      if (t.queue) row.appendChild(el("span", "badge", t.queue));
+      row.appendChild(el("span", "dot " + (t.status || "")));
+      const c = el("span"); c.innerHTML = ICON.chev; row.appendChild(c.firstChild);
+      row.onclick = () => openTerm(t.key);
+      return row;
+    }));
+    if (!p.terminals.length) list.appendChild(el("div", "empty", "No terminals in this project. Start Claude or Codex above."));
+  }
+
+  async function refreshHome() {
     try {
       state = await api("state");
-      $("state").textContent = "Connected";
-      const box = $("projects");
-      box.replaceChildren();
-      for (const p of state.projects) {
-        box.appendChild(el("h2", "", p.name));
-        for (const t of p.terminals) {
-          const row = el("div", "term");
-          row.append(el("span", "dot " + (t.status || "")), Object.assign(el("div", "name"), {}), el("span", "tag", t.queue || ""));
-          row.children[1].append(el("b", "", t.title), el("small", "", t.cwd));
-          row.onclick = () => open(t.key, p);
-          box.appendChild(row);
-        }
-      }
-      if (!state.projects.length) box.appendChild(el("p", "msg", "No terminals are open in Fawn."));
+      if (project >= state.projects.length) project = Math.max(0, state.active);
+      drawHome();
     } catch (e) {
-      $("state").textContent = "";
-      $("projects").replaceChildren(el("p", "msg", token ? e.message : "Open the link from Fawn: Settings › Phone, then scan the code."));
+      $("terms").replaceChildren(el("div", "empty", token ? e.message : "Open the pairing link from Fawn: Settings › Phone, then scan the code."));
     }
   }
 
-  function open(key, project) {
-    current = { key, project };
-    $("list").classList.add("off");
-    $("detail").classList.add("on");
-    $("chips").replaceChildren(...(project.commands || []).map((c) => { const b = el("button", "", c); b.onclick = () => api("command", { key, cmd: c }).then(tail); return b; }));
-    tail();
+  function openTerm(key) {
+    current = key;
+    document.body.classList.add("in-term");
+    $("term").setAttribute("aria-hidden", "false");
+    drawSwitch();
+    tail(true);
     clearInterval(timer);
-    timer = setInterval(tail, 2000);
+    timer = setInterval(() => tail(false), 1500);
   }
-
-  async function tail() {
-    if (!current) return;
+  function closeTerm() {
+    current = null;
+    clearInterval(timer);
+    document.body.classList.remove("in-term");
+    $("term").setAttribute("aria-hidden", "true");
+    refreshHome();
+  }
+  function drawSwitch() {
+    const p = state && state.projects[project];
+    $("switch").replaceChildren(...(p ? p.terminals : []).map((t) => {
+      const b = el("button", t.key === current ? "on" : "");
+      b.innerHTML = ICON[t.kind] || ICON.shell;
+      b.append(t.title);
+      b.onclick = () => { current = t.key; drawSwitch(); tail(true); };
+      return b;
+    }));
+    $("chips").replaceChildren(...(p ? p.commands : []).map((c) => {
+      const b = el("button", "", c);
+      b.onclick = () => api("command", { key: current, cmd: c }).then(() => { toast(`Sent ${c}`); setTimeout(() => tail(false), 400); }).catch((e) => toast(e.message));
+      return b;
+    }));
+  }
+  async function tail(jump) {
+    if (current === null) return;
     try {
-      const d = await api("tail", { key: current.key });
-      $("dtitle").textContent = d.title;
-      $("ddot").className = "dot " + (d.status || "");
-      const pre = $("tail");
-      const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-      pre.textContent = d.lines.join("\n");
+      const d = await api("tail", { key: current });
+      $("ttitle").textContent = d.title;
+      $("tsub").textContent = d.project;
+      $("tdot").className = "dot " + (d.status || "");
+      const pre = $("out");
+      const atBottom = jump || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
+      const frag = document.createDocumentFragment();
+      d.lines.forEach((segs, i) => {
+        for (const [text, fg, bold, dim] of segs) {
+          const s = document.createElement("span");
+          s.textContent = text;
+          if (fg) s.style.color = fg;
+          if (bold) s.className = "b";
+          if (dim) s.className += " d";
+          frag.appendChild(s);
+        }
+        if (i < d.lines.length - 1) frag.appendChild(document.createTextNode("\n"));
+      });
+      pre.replaceChildren(frag);
       if (atBottom) pre.scrollTop = pre.scrollHeight;
-    } catch (e) { $("tail").textContent = e.message; }
+    } catch (e) { toast(e.message, 0); }
   }
 
-  $("back").onclick = () => { current = null; clearInterval(timer); $("detail").classList.remove("on"); $("list").classList.remove("off"); refreshList(); };
+  document.querySelectorAll("[data-agent]").forEach((b) => (b.onclick = async () => {
+    try {
+      toast(`Opening ${b.textContent.trim()}…`);
+      const r = await api("agent", { kind: b.dataset.agent, project });
+      state = await api("state");
+      if (r.key !== null) openTerm(r.key);
+    } catch (e) { toast(e.message); }
+  }));
+  $("back").onclick = closeTerm;
+  const text = $("text");
+  text.addEventListener("input", () => { text.style.height = "auto"; text.style.height = text.scrollHeight + "px"; $("send").disabled = !text.value.trim(); });
   $("send").onclick = async () => {
-    const text = $("text").value;
-    if (!text.trim() || !current) return;
-    await api("send", { key: current.key, text, enter: true }).catch((e) => alert(e.message));
-    $("text").value = "";
-    setTimeout(tail, 400);
+    const v = text.value;
+    if (!v.trim() || current === null) return;
+    $("send").disabled = true;
+    try { await api("send", { key: current, text: v, enter: true }); text.value = ""; text.style.height = "auto"; setTimeout(() => tail(true), 500); }
+    catch (e) { toast(e.message); $("send").disabled = false; }
   };
-  document.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => current && api("key", { key: current.key, name: b.dataset.key }).then(() => setTimeout(tail, 300))));
-  $("text").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; });
+  document.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => current !== null && api("key", { key: current, name: b.dataset.key }).then(() => setTimeout(() => tail(false), 300)).catch((e) => toast(e.message))));
+  // Swipe right from the left edge goes back, like any iPhone app.
+  let sx = null;
+  $("term").addEventListener("touchstart", (e) => { sx = e.touches[0].clientX < 30 ? e.touches[0].clientX : null; }, { passive: true });
+  $("term").addEventListener("touchend", (e) => { if (sx !== null && e.changedTouches[0].clientX - sx > 80) closeTerm(); sx = null; }, { passive: true });
 
-  refreshList();
-  setInterval(() => { if (!current) refreshList(); }, 4000);
+  refreshHome();
+  setInterval(() => { if (current === null && !document.hidden) refreshHome(); }, 3000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) (current === null ? refreshHome() : tail(false)); });
 </script>
 </body>
 </html>
