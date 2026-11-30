@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Phone: terminal names in the list are left-aligned.
+
 ## 0.5.2
 
 - The phone page is now Fawn on the phone: projects along the top, Claude and Codex buttons that open or start the project's agent, terminals with their icons, status and queue progress, and a terminal screen with Fawn's colours, a strip to switch terminals, quick commands, Enter, Esc, arrows, Tab and ⌃C, and a message box. Swipe from the left edge to go back.

@@ -45,6 +45,12 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Turn on phone control in Settings and scan the code: your iPhone shows every terminal and what it printed, and you can send Claude a message, a quick command, Enter or ⌃C. It works on your Wi-Fi, and from anywhere when the free Tailscale app runs on the Mac and the phone. It needs no Fawn account, keeps the Mac awake while on, and is off until you turn it on.
 - Get an iMessage when an agent finishes, with the files it changed.
 
+<p>
+  <img src="docs/images/phone-home.png" width="260" alt="Fawn on the phone: projects, Claude and Codex, terminals with their status">
+  &nbsp;
+  <img src="docs/images/phone-terminal.png" width="260" alt="A Claude terminal on the phone with quick commands, keys and a message box">
+</p>
+
 **Secrets**
 - Each project's passwords and keys live in the macOS Keychain and reach its terminals as environment variables. Agents can use `$DB_PASSWORD` without ever seeing the value; if it shows up on screen, Fawn masks it.
 
