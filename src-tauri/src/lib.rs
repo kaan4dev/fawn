@@ -1,5 +1,6 @@
 mod attach;
 mod convert;
+mod data;
 mod fs;
 mod git;
 mod newproject;
@@ -10,6 +11,7 @@ mod remote;
 mod search;
 mod secrets;
 mod servers;
+mod venv;
 mod sessions;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -124,12 +126,15 @@ pub fn run() {
             fs::write_state,
             fs::read_state,
             attach::clipboard_read,
+            attach::export_path,
             attach::clipboard_write,
             attach::clipboard_image,
             attach::screenshot,
             attach::files_changed_since,
             attach::send_imessage,
             newproject::project_create,
+            data::data_query,
+            data::data_table_name,
             convert::unique_path,
             convert::native_targets,
             convert::convert_native,

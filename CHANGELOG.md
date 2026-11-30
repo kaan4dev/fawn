@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Command palette (⌘K): every action in one searchable list, with its shortcut. Clear Terminal moves to ⌘⇧K.
+- Python environments: new terminals activate the project's `.venv` (or `venv`) on their own, after your own zsh startup files. Turn off in Settings.
+- Data panel (optional, off by default; turn on in Settings): SQL on SQLite databases, the project's CSV and Excel files (join them like tables), ClickHouse and PostgreSQL. Read only unless you untick it. Passwords come from the project's Keychain secrets. Copy results or open them in the spreadsheet editor. Open it from ⌘K or a file's right-click menu; it has no button of its own.
+- Search everywhere no longer fails on text with a capital Turkish İ.
+
 ## 0.6.0
 
 - Phone: when Claude or Codex asks for permission, the question and its options appear as large buttons; one tap answers.

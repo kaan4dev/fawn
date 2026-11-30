@@ -350,6 +350,7 @@ async function showPreview(path: string | null) {
   else if (path === "prompts:") void panels.editPrompts();
   else if (path.startsWith("queue:")) panels.queue(tabs.tabs.find((t) => `queue:${t.key}` === path) ?? tabs.active);
   else if (path === "new-project:") panels.newProject();
+  else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
   else preview.show(path, tree.git.has(path));
@@ -358,7 +359,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|overview:|git:|secrets:|prompts:|queue:|new-project:)/.test(target)) {
+  if (line && !/^(https?:|notes:|overview:|git:|secrets:|prompts:|queue:|new-project:|data:)/.test(target)) {
     app.classList.remove("no-preview");
     tree.select(target);
     preview.show(target, tree.git.has(target), false, line);
@@ -542,6 +543,7 @@ tree.onContext = async (_e, p, dir) => {
   { text: "Type Path in Terminal", action: () => tabs.insert(quotePath(p) + " ") },
   { text: "Copy Path", action: () => navigator.clipboard.writeText(p) },
   ...(convItems.length ? [null, { text: "Convert To", items: convItems }] : []),
+  ...(settings.dataPanel && !dir && /\.(csv|tsv|xlsx|xlsm|sqlite3?|db)$/i.test(p) ? [{ text: "Query with SQL", action: () => panels.data(tabs.activeWs, p) }] : []),
   ...(dir ? [null, { text: "New Spreadsheet", action: () => newFile(p, "xlsx") }, { text: "New Document", action: () => newFile(p, "docx") }, { text: "New Note (Markdown)", action: () => newFile(p, "md") },
     null, { text: "New Terminal Here", action: () => tabs.open(p) }, { text: "Add as Project", action: () => tabs.addWorkspace(basename(p), p) }] : []),
   ]);
@@ -715,7 +717,7 @@ addEventListener("keydown", (e) => {
     case "o": return findFile();
     case "d": return void (e.shiftKey ? tabs.unsplit() : tabs.split());
     case "b": app.classList.toggle("no-side"); return void setTimeout(() => tabs.active?.fit.fit(), 0);
-    case "k": return tabs.active?.term.clear();
+    case "k": return e.shiftKey ? tabs.active?.term.clear() : commandPalette();
     case "[": return e.shiftKey ? tabs.stepWs(-1) : tabs.step(-1);
     case "]": return e.shiftKey ? tabs.stepWs(1) : tabs.step(1);
     case "{": return tabs.stepWs(-1);
@@ -724,6 +726,74 @@ addEventListener("keydown", (e) => {
 }, true);
 addEventListener("keyup", (e) => { if (e.key === "Control") tabs.endCycle(); });
 addEventListener("blur", () => tabs.endCycle());
+
+// ---------- command palette (⌘K): every action in one searchable list ----------
+interface Cmd { label: string; keys?: string; when?: () => boolean; run: () => void }
+function commands(): Cmd[] {
+  const t = tabs.active;
+  const ws = tabs.activeWs;
+  const agent = (k: "claude" | "codex", mode: "new" | "continue") => () => tabs.goAI(k, true, ws, mode);
+  const list: Cmd[] = [
+    { label: "New Terminal", keys: "⌘T", run: () => void tabs.open() },
+    { label: "Close Terminal", keys: "⌘W", when: () => !!t, run: () => t && void closeTab(t) },
+    { label: "Reopen Closed Terminal", keys: "⌘⇧T", run: () => void tabs.reopen() },
+    { label: "Split View", keys: "⌘D", run: () => void tabs.split() },
+    { label: "Close Split", keys: "⌘⇧D", run: () => tabs.unsplit() },
+    { label: "Clear Terminal", keys: "⌘⇧K", when: () => !!t, run: () => t?.term.clear() },
+    { label: "Find in Terminal", keys: "⌘F", run: () => openSearch() },
+    { label: "Go to Terminal…", keys: "⌘P", run: () => goToTerminal() },
+    { label: "Claude ↔ Codex", keys: "⌘J", run: () => tabs.toggleAI() },
+    { label: "Claude: New Session", run: agent("claude", "new") },
+    { label: "Claude: Continue Last Session", run: agent("claude", "continue") },
+    { label: "Codex: New Session", run: agent("codex", "new") },
+    { label: "Codex: Continue Last Session", run: agent("codex", "continue") },
+    { label: "Past Conversations…", run: () => void pickSession(null, ws) },
+    { label: "Ask Claude and Codex Together…", keys: "⌘⇧Enter", run: () => askBothPrompt() },
+    { label: "Prompt Library…", keys: "⌘;", when: () => settings.promptLibrary, run: () => void panels.prompts() },
+    { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },
+    { label: "Task Queue", keys: "⌘⇧L", run: () => panels.queue() },
+    { label: "Screenshot to the Agent", keys: "⌘⇧2", run: () => void tabs.screenshotTo() },
+    { label: "Save Quick Command…", run: () => saveCommandPrompt() },
+    ...ws.commands.map((c, i) => ({ label: `Send ${c}`, keys: i < 9 ? `⌥⌘${i + 1}` : undefined, run: () => tabs.send(c) })),
+    { label: "Project Overview", run: () => panels.overview() },
+    { label: "Search Everywhere…", keys: "⌘⇧F", run: () => panels.searchEverywhere() },
+    { label: "Find a File…", keys: "⌘O", run: () => findFile() },
+    { label: "Review Changes", keys: "⌘⇧G", when: () => settings.gitPanel, run: () => panels.review() },
+    { label: "Project Notes", keys: "⌘⇧N", run: () => openNotes() },
+    { label: "Project Secrets", run: () => panels.secrets() },
+    { label: "Query Data…", when: () => settings.dataPanel, run: () => panels.data() },
+    { label: "Add Existing Folder as Project…", run: () => void addProject() },
+    { label: "New Project…", run: () => panels.newProject() },
+    { label: "Rename Project…", run: () => { const el = document.getElementById("proj-name"); if (el) inlineEdit(el, (v) => tabs.renameWs(ws, v)); } },
+    { label: "Reveal Project in Finder", run: () => invoke("reveal_in_finder", { path: ws.root }) },
+    { label: "Close Project", run: () => void closeProject(ws) },
+    ...tabs.workspaces.map((w, i) => ({ label: `Switch to ${w.name}`, keys: i < 9 ? `⌘${i + 1}` : undefined, when: () => w !== ws, run: () => tabs.switchWs(w) })),
+    { label: "Show or Hide Sidebar", keys: "⌘B", run: () => { app.classList.toggle("no-side"); setTimeout(() => tabs.layout(), 0); } },
+    { label: "Preview: Use the Whole Window", keys: "⌘⇧M", run: () => toggleWide() },
+    { label: "Close Preview", keys: "Esc", run: () => closePreview() },
+    { label: "Bigger Text", keys: "⌘+", run: () => zoom(1) },
+    { label: "Smaller Text", keys: "⌘−", run: () => zoom(-1) },
+    { label: "Actual Text Size", keys: "⌘0", run: () => updateSettings({ fontSize: 13, previewFontSize: 12 }) },
+    { label: "Settings", keys: "⌘,", run: () => openSettings() },
+    { label: "Phone Control…", run: () => openSettings() },
+    { label: "Check for Updates…", run: () => void checkForUpdate(true) },
+    { label: "Fawn on GitHub", run: () => openUrl("https://github.com/kaan4dev/fawn") },
+    ...(DONATE_URL ? [{ label: "Buy Me a Coffee", run: () => openUrl(DONATE_URL) }] : []),
+  ];
+  return list.filter((c) => !c.when || c.when());
+}
+function commandPalette() {
+  palette.openList({
+    placeholder: "Type a command",
+    empty: "No command matches.",
+    onClose: () => tabs.active?.term.focus(),
+    items: (q) => commands()
+      .map((c) => ({ c, score: palette.fuzzy(q, c.label, 0) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => (q ? b.score - a.score : 0))
+      .map(({ c }) => ({ label: c.label, detail: c.keys ?? "", run: c.run })),
+  });
+}
 
 // ---------- zoom ----------
 function zoom(d: number) {

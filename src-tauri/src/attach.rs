@@ -25,6 +25,15 @@ fn stamp() -> String {
     format!("{now}")
 }
 
+/// A fresh file path for exported query results, in Fawn's data folder.
+#[tauri::command]
+pub fn export_path(app: tauri::AppHandle, ext: String) -> Result<String, String> {
+    if !ext.chars().all(|c| c.is_ascii_alphanumeric()) || ext.is_empty() || ext.len() > 8 { return Err("Bad extension.".into()); }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("query-{}.{ext}", stamp())).to_string_lossy().into_owned())
+}
+
 /// Text on the clipboard, and whether it holds an image instead.
 #[derive(serde::Serialize)]
 pub struct Clip { text: String, image: bool }

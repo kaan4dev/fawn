@@ -45,11 +45,15 @@ pub struct Spawn {
     /// Names of project secrets to load from the Keychain, and the project they belong to.
     secrets: Option<Vec<String>>,
     secret_root: Option<String>,
+    /// Activate the project's .venv in this terminal (zsh only).
+    venv: Option<bool>,
 }
 
 #[tauri::command]
 pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: Channel<String>) -> Result<u32, String> {
-    let Spawn { cols, rows, cwd, shell, secrets, secret_root } = opts;
+    let Spawn { cols, rows, cwd, shell, secrets, secret_root, venv } = opts;
+    let is_zsh = shell.as_deref().filter(|s| !s.is_empty()).map(|s| s.ends_with("/zsh"))
+        .unwrap_or_else(|| std::env::var("SHELL").map(|s| s.ends_with("/zsh")).unwrap_or(true));
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(err)?;
@@ -68,6 +72,7 @@ pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: C
         None => CommandBuilder::new_default_prog(),
     };
     let dir_for_secrets = secret_root.clone();
+    let cwd_for_venv = cwd.clone();
     let dir = cwd
         .filter(|d| std::path::Path::new(d).is_dir())
         .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()));
@@ -86,6 +91,17 @@ pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: C
         }
     }
     cmd.env("TERM", "xterm-256color");
+    if venv.unwrap_or(false) && is_zsh {
+        let start = std::path::PathBuf::from(cwd_for_venv.clone().unwrap_or_default());
+        if let Some(v) = crate::venv::find(&start, secret_root.as_deref().map(std::path::Path::new)) {
+            use tauri::Manager;
+            if let Ok(z) = app.path().app_data_dir().map_err(|e| e.to_string()).and_then(|d| crate::venv::zdotdir(&d).map_err(|e| e.to_string())) {
+                cmd.env("FAWN_USER_ZDOTDIR", std::env::var("ZDOTDIR").unwrap_or_else(|_| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()));
+                cmd.env("ZDOTDIR", z);
+                cmd.env("FAWN_VENV", v);
+            }
+        }
+    }
     // Project secrets from the Keychain become environment variables of this terminal only.
     let mut masks: Vec<String> = vec![];
     if let (Some(names), Some(root)) = (secrets.as_ref(), dir_for_secrets.as_ref()) {

@@ -19,6 +19,7 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 │ convert.rs  sips / textutil          lib.rs  menu, plugins         │
 │ secrets.rs  Keychain   search.rs  ⌘⇧F   attach.rs  clipboard, shots │
 │ newproject.rs  wizard  remote/  phone control server + phone page  │
+│ data.rs  SQL (sqlite3, ClickHouse HTTP, PostgreSQL)  venv.rs  .venv │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -37,6 +38,8 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
 | `panels.ts` | Project overview, git review, secrets, prompt library and search everywhere, rendered into the preview. |
 | `promptlib.ts` | Pure helpers for prompts and note tasks. Unit tested. |
+| `datapanel.ts` | The optional SQL panel, loaded only when opened. |
+| `phonelib.ts` | Pure helpers for phone control (spotting an agent's permission question). Unit tested. |
 | `palette.ts` | The floating box for ⌘P, ⌘O, ⌘⇧Enter and saving commands, plus fuzzy matching. |
 | `copy.ts` | Smart copy: rejoins lines that terminal UIs hard-wrap and removes their margin. Pure and unit tested. |
 | `sheet.ts` | CSV parsing and writing, column names. Pure and unit tested. |
@@ -81,6 +84,10 @@ The webview can write into terminals, which means any script running in it can r
 - Saving writes to a temporary file and renames it, after backing up the original.
 - Secrets go from the Keychain (`secrets.rs`, Security framework) straight into a terminal's environment in `pty.rs`; they never reach the webview, a file or a command line. The PTY reader masks their values in output.
 - The environment Fawn was started with is cleaned of other tools' session variables (Claude Code, VS Code, iTerm, tmux) before a shell starts.
+
+## Python environments
+
+When a terminal starts in a project with a `.venv`, `pty.rs` points zsh at `venv.rs`'s small startup files (`ZDOTDIR`). They source the user's own `.zshenv`, `.zprofile`, `.zshrc` and `.zlogin` unchanged, then activate the environment and restore `ZDOTDIR`.
 
 ## Phone control
 

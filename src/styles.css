@@ -558,3 +558,24 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .launch { overflow: hidden; }
 .launch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .launch .ic { flex: none; }
+
+/* ---------- data panel ---------- */
+.datap .dtop { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.datap .dsel { flex: 1; min-width: 0; background: var(--ink); color: var(--text); border: 1px solid rgba(255,255,255,.1); border-radius: 6px; padding: 5px 8px; font: 13px var(--sans); }
+.datap .dro { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.datap .dro input, .datap .dfile input { accent-color: #f5b94a; }
+.datap .dfiles { max-height: 160px; overflow: auto; margin-bottom: 10px; padding: 6px 8px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--hair); }
+.datap .dfile { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 12px; }
+.datap .dfile .odim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.datap .deditor .cm-editor { min-height: 120px; max-height: 260px; }
+.datap .ractions { align-items: center; }
+.datap .dstatus { flex: 1; }
+.datap .dform { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 12px; border-radius: 8px; background: rgba(255,255,255,.03); }
+.datap .dform input, .datap .dform select { background: var(--ink); color: var(--text); border: 1px solid rgba(255,255,255,.1); border-radius: 6px; padding: 5px 8px; font: 13px var(--sans); }
+.datap .dout { overflow: auto; max-height: 60vh; }
+.datap .dtable { border-collapse: collapse; font: 12px var(--mono); }
+.datap .dtable th { position: sticky; top: 0; background: #26272c; color: var(--muted); text-align: left; font-weight: 600; padding: 4px 10px; border-bottom: 1px solid var(--hair); }
+.datap .dtable td { padding: 3px 10px; border-bottom: 1px solid rgba(255,255,255,.04); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.datap .dtable td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.datap .dtable td.null { color: var(--faint); font-style: italic; }
+.datap .derror { color: #e8776f; font: 12px/1.5 var(--mono); white-space: pre-wrap; }

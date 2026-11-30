@@ -582,6 +582,7 @@ class Grid {
     const pct = /^-?[\d.,]+%$/.test(t);
     const num = parseNumber(pct ? t.slice(0, -1) : t);
     if (num !== null) { cell.value = pct ? num / 100 : num; if (pct && (!cell.numFmt || cell.numFmt === "General")) cell.numFmt = "0%"; return; }
+    // Booleans, also typed the Turkish way (doğru / yanlış), as Excel in Turkish accepts them.
     if (/^(true|false|doğru|yanlış)$/i.test(t)) { cell.value = /^(true|doğru)$/i.test(t); return; }
     const d = t.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
     if (d) {

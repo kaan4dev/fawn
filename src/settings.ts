@@ -29,6 +29,10 @@ export interface Settings {
   remote: boolean;
   /** Keep the Mac awake while phone control is on. */
   keepAwake: boolean;
+  /** Activate the project's .venv in new terminals. */
+  autoVenv: boolean;
+  /** SQL data panel (⌘K › Query Data, or right-click a CSV, Excel or SQLite file). */
+  dataPanel: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -51,6 +55,8 @@ const DEFAULTS: Settings = {
   phoneNotify: false,
   remote: false,
   keepAwake: true,
+  autoVenv: true,
+  dataPanel: false,
 };
 
 const KEY = "fawn.settings.v1";

@@ -81,10 +81,14 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Quit any time: Fawn saves everything, including what was on each terminal, and offers to restore it next time.
 - ⌘O finds any file by name. ⌥-click a file to type its path into the terminal.
 
+**Data (optional)**
+- Turn on the data panel in Settings to run SQL against SQLite files, the project's CSV and Excel files, ClickHouse and PostgreSQL. Read only by default, passwords from the Keychain, results one click from the spreadsheet editor.
+
 **Terminal**
 - ⌘F searches the scrollback. ⌘-click a URL or a `file.py:42` path to open it.
 - Copying code from Claude or Codex rejoins the lines they wrap at the screen edge and drops their margin, so it pastes as written. ⌘⇧C copies exactly what is on screen.
-- ⌘+ and ⌘− change the text size. Font size, cursor, shell and more in Settings (⌘,).
+- New terminals activate the project's Python `.venv` on their own.
+- ⌘K finds any action. ⌘+ and ⌘− change the text size. Font size, cursor, shell and more in Settings (⌘,).
 
 ## Shortcuts
 
@@ -107,7 +111,8 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘F | Find in terminal |
 | ⌘⇧N | Project notes |
 | ⌘⇧M | Preview uses the whole window |
-| ⌘K | Clear terminal |
+| ⌘K | Command palette: every action |
+| ⌘⇧K | Clear terminal |
 | ⌘⌫, ⌥⌫ | Delete the line, the previous word |
 | ⌘← ⌘→, ⌥← ⌥→ | Start or end of line, move by word |
 | ⌘+, ⌘−, ⌘0 | Text size |

@@ -90,6 +90,7 @@
           <label class="check"><input name="cursorBlink" type="checkbox" /> Blinking cursor</label>
           <label>Scrollback lines <input name="scrollback" type="number" min="1000" max="100000" step="1000" /></label>
           <label>Shell <input name="shell" placeholder="Your login shell" spellcheck="false" /></label>
+          <label class="check"><input name="autoVenv" type="checkbox" /> Activate the project's Python environment (.venv) in new terminals</label>
           <p class="help">Leave empty to use your login shell. A custom shell must be listed in /etc/shells and applies to new terminals.</p>
         </fieldset>
         <fieldset>
@@ -130,6 +131,7 @@
           <label class="check"><input name="overviewOnSwitch" type="checkbox" /> Show the project overview when switching to a project</label>
           <label class="check"><input name="gitPanel" type="checkbox" /> Show changed files and the review panel (⌘⇧G)</label>
           <label class="check"><input name="promptLibrary" type="checkbox" /> Prompt library (⌘;)</label>
+          <label class="check"><input name="dataPanel" type="checkbox" /> Data panel: SQL on ClickHouse, PostgreSQL, SQLite, CSV and Excel (from ⌘K or a file's right-click menu)</label>
           <p class="help">Fawn <span id="about-version"></span>. Source and releases: <a href="#" id="about-link">github.com/kaan4dev/fawn</a></p>
         </fieldset>
         <footer>

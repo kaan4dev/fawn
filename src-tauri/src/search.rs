@@ -12,13 +12,16 @@ pub struct FileHit { path: String, line: usize, text: String }
 pub struct ChatHit { agent: &'static str, id: String, cwd: Option<String>, title: String, snippet: String, updated: u64 }
 
 fn snippet(text: &str, needle: &str) -> String {
-    let lower = text.to_lowercase();
-    let at = lower.find(needle).unwrap_or(0);
-    // Work in chars so multi-byte text (Turkish) is never cut mid-character.
+    // Work in characters throughout: lowercasing can change byte lengths (İ → i̇), so byte
+    // offsets from a lowercased copy do not line up with the original text.
     let chars: Vec<char> = text.chars().collect();
-    let pos = text[..at.min(text.len())].chars().count();
+    let want: Vec<char> = needle.chars().collect();
+    let lower = |c: &char| c.to_lowercase().collect::<String>();
+    let pos = (0..chars.len().saturating_sub(want.len().saturating_sub(1)))
+        .find(|&i| chars[i..].iter().zip(&want).all(|(a, b)| lower(a) == b.to_lowercase().collect::<String>()) && i + want.len() <= chars.len())
+        .unwrap_or(0);
     let from = pos.saturating_sub(50);
-    let to = (pos + needle.chars().count() + 70).min(chars.len());
+    let to = (pos + want.len() + 70).min(chars.len());
     let s: String = chars[from..to].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     format!("{}{}{}", if from > 0 { "…" } else { "" }, s, if to < chars.len() { "…" } else { "" })
 }
@@ -124,8 +127,11 @@ pub async fn search_chats(query: String) -> Vec<ChatHit> {
 mod tests {
     #[test]
     fn snippets_respect_characters() {
-        let s = super::snippet("Şu çalışan ğüncellemeyi değiştir lütfen", "değiştir");
-        assert!(s.contains("değiştir"));
+        // Multi-byte letters (Turkish dotted İ, ş, ğ) must never be cut in half.
+        let s = super::snippet("Please change the İstanbul şube report before Friday", "şube");
+        assert!(s.contains("şube"));
+        let t = super::snippet(&("İİİİ ".repeat(30) + "target"), "target");
+        assert!(t.contains("target") && t.starts_with('…'));
         let long = "x".repeat(200) + "needle" + &"y".repeat(200);
         let s = super::snippet(&long, "needle");
         assert!(s.starts_with('…') && s.ends_with('…') && s.contains("needle"));

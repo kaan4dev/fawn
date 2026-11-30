@@ -1,0 +1,63 @@
+//! Python virtual environments: a project's `.venv` is active in every new zsh terminal.
+//! Fawn points zsh at a small set of startup files that first load the user's own
+//! (.zshenv, .zprofile, .zshrc, .zlogin, unchanged) and then activate the environment.
+use std::path::{Path, PathBuf};
+
+/// The nearest `.venv` (or `venv`) from `cwd` up to `root`, if it has an activate script.
+pub fn find(cwd: &Path, root: Option<&Path>) -> Option<PathBuf> {
+    let mut dir = Some(cwd);
+    while let Some(d) = dir {
+        for name in [".venv", "venv"] {
+            let v = d.join(name);
+            if v.join("bin/activate").is_file() { return Some(v); }
+        }
+        if root.is_some_and(|r| d == r) || d.parent().is_none() { break; }
+        if root.is_none() { break; } // without a project, only the folder itself
+        dir = d.parent();
+    }
+    None
+}
+
+const PROXY: &[(&str, &str)] = &[
+    (".zshenv", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\"\n"),
+    (".zprofile", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\"\n"),
+    (".zshrc", "ZDOTDIR=\"${FAWN_USER_ZDOTDIR:-$HOME}\"\n[ -f \"$ZDOTDIR/.zshrc\" ] && source \"$ZDOTDIR/.zshrc\"\nif [ -n \"$FAWN_VENV\" ] && [ -f \"$FAWN_VENV/bin/activate\" ]; then source \"$FAWN_VENV/bin/activate\"; fi\nunset FAWN_VENV FAWN_USER_ZDOTDIR\n"),
+    (".zlogin", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zlogin\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zlogin\"\n"),
+];
+
+/// Write (or refresh) the proxy startup files and return their folder.
+pub fn zdotdir(data_dir: &Path) -> std::io::Result<PathBuf> {
+    let dir = data_dir.join("zsh");
+    std::fs::create_dir_all(&dir)?;
+    for (name, body) in PROXY {
+        let p = dir.join(name);
+        if std::fs::read_to_string(&p).ok().as_deref() != Some(*body) { std::fs::write(p, body)?; }
+    }
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_nearest_environment_inside_the_project() {
+        let base = std::env::temp_dir().join(format!("fawn-venv-{}", std::process::id()));
+        let sub = base.join("etl/jobs");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(base.join(".venv/bin")).unwrap();
+        std::fs::write(base.join(".venv/bin/activate"), "").unwrap();
+        assert_eq!(find(&sub, Some(&base)), Some(base.join(".venv")));
+        assert_eq!(find(&sub, None), None, "outside a project only the folder itself counts");
+        assert_eq!(find(&base, None), Some(base.join(".venv")));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn proxies_source_the_users_files_first() {
+        let rc = PROXY.iter().find(|(n, _)| *n == ".zshrc").unwrap().1;
+        let user = rc.find("source \"$ZDOTDIR/.zshrc\"").unwrap();
+        let venv = rc.find("bin/activate\"; fi").unwrap();
+        assert!(user < venv);
+    }
+}

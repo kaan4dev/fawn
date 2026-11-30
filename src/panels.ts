@@ -504,5 +504,15 @@ Write tests for {{what}}. Use the test setup the project already has and run the
   /** Called on every model change; keeps an open queue panel up to date. */
   const refresh = () => redrawQueue?.();
 
-  return { overview, review, secrets, prompts, editPrompts, searchEverywhere, queue, newProject, refresh };
+  // ------------------------------------------------------------------ data (optional)
+
+  function data(ws: Workspace = tabs.activeWs, start?: string) {
+    if (!settings.dataPanel) return;
+    d.showCustom(`data:${ws.root}`, `Data in ${ws.name}`, "SQL on files and databases. Read only unless you untick it.", async (host) => {
+      const { buildDataPanel } = await import("./datapanel");
+      buildDataPanel(host, ws, tabs, (p) => d.open(p), start);
+    });
+  }
+
+  return { overview, review, secrets, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data };
 }
