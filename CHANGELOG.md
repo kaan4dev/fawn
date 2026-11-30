@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Phone control from anywhere: when Tailscale runs on the Mac, the pairing code uses its address, so the phone reaches Fawn over mobile data or any Wi-Fi. Without Tailscale it keeps working on the same Wi-Fi.
+- "Keep this Mac awake while phone control is on" (on by default): the screen may turn off, the Mac does not go to sleep while it is plugged in.
+- Launcher labels can no longer overflow their buttons in a narrow sidebar.
+
 ## 0.5.0
 
 - Phone control: turn it on in Settings, scan the code with your iPhone and you can see every terminal, read what it printed, send a message or a quick command, press Enter, Esc or ⌃C, all from the phone on the same Wi-Fi. Off by default; protected by a pairing key kept in the Keychain, rate limited, and refuses requests from other web sites.

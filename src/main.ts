@@ -905,7 +905,7 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   reply(400, { error: "Not allowed." });
 });
 
-interface RemoteInfo { on: boolean; url: string | null; qr: string | null }
+interface RemoteInfo { on: boolean; url: string | null; qr: string | null; via: "tailscale" | "wifi" | null; lan_url: string | null; awake: boolean }
 async function drawRemote(info?: RemoteInfo) {
   info ??= await invoke<RemoteInfo>("remote_info");
   const box = $("remote-box");
@@ -913,7 +913,7 @@ async function drawRemote(info?: RemoteInfo) {
   const btn = (label: string, run: () => void, primary = false) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = primary ? "primary" : ""; b.onclick = run; return b; };
   if (!info.on) {
     box.appendChild(btn("Turn On Phone Control", async () => {
-      try { const i = await invoke<RemoteInfo>("remote_start"); updateSettings({ remote: true }); drawRemote(i); }
+      try { const i = await invoke<RemoteInfo>("remote_start", { keepAwake: settings.keepAwake }); updateSettings({ remote: true }); drawRemote(i); }
       catch (e) { message(String(e), { title: "Phone", kind: "error" }); }
     }, true));
     return;
@@ -926,8 +926,35 @@ async function drawRemote(info?: RemoteInfo) {
   }
   const p = document.createElement("p");
   p.className = "help";
-  p.textContent = info.url ? "Scan with the iPhone camera, open the link in Safari, then Share › Add to Home Screen." : "This Mac is not on a network right now.";
+  p.textContent = !info.url ? "This Mac is not on a network right now."
+    : info.via === "tailscale"
+      ? "Through Tailscale: works from anywhere while Tailscale is on, on this Mac and on the phone. Scan with the iPhone camera, open in Safari, then Share › Add to Home Screen."
+      : "On this Wi-Fi only. To reach Fawn from anywhere, install the free Tailscale app on this Mac and on the phone, sign in to both, then reopen Settings. Scan with the iPhone camera, open in Safari, then Share › Add to Home Screen.";
   box.appendChild(p);
+  const awake = document.createElement("label");
+  awake.className = "check";
+  const awakeBox = document.createElement("input");
+  awakeBox.type = "checkbox";
+  awakeBox.checked = info.awake;
+  awakeBox.onchange = async () => {
+    updateSettings({ keepAwake: awakeBox.checked });
+    drawRemote(await invoke<RemoteInfo>("remote_start", { keepAwake: awakeBox.checked }));
+  };
+  awake.append(awakeBox, document.createTextNode(" Keep this Mac awake while phone control is on (the screen can still turn off; keep it plugged in, as closing the lid still puts it to sleep)"));
+  box.appendChild(awake);
+  if (info.via === "tailscale") {
+    const install = document.createElement("p");
+    install.className = "help";
+    install.textContent = "Tailscale is on. Your phone needs the Tailscale app, signed in with the same account.";
+    box.appendChild(install);
+  } else {
+    const link = document.createElement("a");
+    link.href = "#";
+    link.textContent = "Get Tailscale (free for personal use)";
+    link.onclick = (e) => { e.preventDefault(); openUrl("https://tailscale.com/download/mac"); };
+    const p2 = document.createElement("p"); p2.className = "help"; p2.appendChild(link);
+    box.appendChild(p2);
+  }
   const row = document.createElement("div");
   row.className = "remote-actions";
   row.append(
@@ -939,7 +966,7 @@ async function drawRemote(info?: RemoteInfo) {
   );
   box.appendChild(row);
 }
-if (settings.remote) invoke("remote_start").catch(() => updateSettings({ remote: false }));
+if (settings.remote) invoke("remote_start", { keepAwake: settings.keepAwake }).catch(() => updateSettings({ remote: false }));
 
 // ---------- quitting: ask first when something is still running ----------
 async function confirmQuit(): Promise<boolean> {

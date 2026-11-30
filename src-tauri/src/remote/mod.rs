@@ -24,13 +24,30 @@ pub struct Remote {
 struct Running {
     server: Arc<tiny_http::Server>,
     token: String,
+    /// `caffeinate` keeping the Mac awake while phone control is on, if asked.
+    awake: Option<std::process::Child>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(c) = self.awake.as_mut() { let _ = c.kill(); let _ = c.wait(); }
+    }
 }
 
 #[derive(Serialize, Clone)]
 struct Ask { id: u64, action: String, body: String }
 
 #[derive(Serialize)]
-pub struct Info { on: bool, url: Option<String>, qr: Option<String> }
+pub struct Info {
+    on: bool,
+    /// Link for the QR code: Tailscale when available (works from anywhere), else this Wi-Fi.
+    url: Option<String>,
+    qr: Option<String>,
+    /// "tailscale" or "wifi": which network the link uses.
+    via: Option<&'static str>,
+    lan_url: Option<String>,
+    awake: bool,
+}
 
 fn random_token() -> String {
     let mut buf = [0u8; 32];
@@ -41,6 +58,21 @@ fn random_token() -> String {
 /// Compare without leaking how many leading characters matched.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// This Mac's Tailscale address (100.64.0.0/10 on a tunnel interface), if Tailscale is running.
+pub fn tailscale_ip() -> Option<String> {
+    let out = std::process::Command::new("/sbin/ifconfig").output().ok()?;
+    parse_tailscale(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub fn parse_tailscale(ifconfig: &str) -> Option<String> {
+    ifconfig.lines().filter_map(|l| l.trim().strip_prefix("inet ")).filter_map(|rest| rest.split_whitespace().next())
+        .find(|ip| {
+            let p: Vec<u8> = ip.split('.').filter_map(|x| x.parse().ok()).collect();
+            p.len() == 4 && p[0] == 100 && (64..128).contains(&p[1])
+        })
+        .map(str::to_string)
 }
 
 fn lan_ip() -> Option<String> {
@@ -66,7 +98,7 @@ fn qr_svg(text: &str) -> Option<String> {
 /// the server through a rebinding domain.
 fn host_ok(host: &str) -> bool {
     let h = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
-    h == "localhost" || h.ends_with(".local") || h.parse::<std::net::IpAddr>().is_ok() || h.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>().is_ok()
+    h == "localhost" || h.ends_with(".local") || h.ends_with(".ts.net") || h.parse::<std::net::IpAddr>().is_ok() || h.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>().is_ok()
 }
 
 #[tauri::command]
@@ -74,11 +106,14 @@ pub fn remote_info(state: State<'_, Remote>) -> Info {
     let guard = state.inner.lock().unwrap();
     match guard.as_ref() {
         Some(r) => {
-            let url = lan_ip().map(|ip| format!("http://{ip}:{PORT}/#{}", r.token));
+            let lan_url = lan_ip().map(|ip| format!("http://{ip}:{PORT}/#{}", r.token));
+            let ts = tailscale_ip().map(|ip| format!("http://{ip}:{PORT}/#{}", r.token));
+            let via = if ts.is_some() { Some("tailscale") } else if lan_url.is_some() { Some("wifi") } else { None };
+            let url = ts.or_else(|| lan_url.clone());
             let qr = url.as_deref().and_then(qr_svg);
-            Info { on: true, url, qr }
+            Info { on: true, url, qr, via, lan_url, awake: r.awake.is_some() }
         }
-        None => Info { on: false, url: None, qr: None },
+        None => Info { on: false, url: None, qr: None, via: None, lan_url: None, awake: false },
     }
 }
 
@@ -91,7 +126,7 @@ pub fn remote_stop(state: State<'_, Remote>) {
 
 /// Turn phone control on with a fresh pairing token (any earlier link stops working).
 #[tauri::command]
-pub fn remote_start(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
+pub fn remote_start(app: AppHandle, state: State<'_, Remote>, keep_awake: Option<bool>) -> Result<Info, String> {
     remote_stop(state.clone());
     let server = Arc::new(tiny_http::Server::http(("0.0.0.0", PORT)).map_err(|e| format!("Could not open port {PORT}: {e}"))?);
     // The pairing survives restarts (kept in the Keychain) until the user resets it.
@@ -103,7 +138,10 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>) -> Result<Info, St
             t
         }
     };
-    *state.inner.lock().unwrap() = Some(Running { server: server.clone(), token: token.clone() });
+    // -i: no idle sleep; -s: no system sleep on power. Ends with Fawn (-w its pid).
+    let awake = keep_awake.unwrap_or(false).then(|| std::process::Command::new("/usr/bin/caffeinate")
+        .args(["-i", "-s", "-w", &std::process::id().to_string()]).spawn().ok()).flatten();
+    *state.inner.lock().unwrap() = Some(Running { server: server.clone(), token: token.clone(), awake });
     let pending = state.pending.clone();
     std::thread::spawn(move || serve(app, server, token, pending));
     Ok(remote_info(state))
@@ -114,7 +152,8 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>) -> Result<Info, St
 pub fn remote_reset(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
     let _ = security_framework::passwords::delete_generic_password("Fawn", "phone-pairing");
     let was_on = state.inner.lock().unwrap().is_some();
-    if was_on { remote_start(app, state) } else { Ok(remote_info(state)) }
+    let awake = state.inner.lock().unwrap().as_ref().is_some_and(|r| r.awake.is_some());
+    if was_on { remote_start(app, state, Some(awake)) } else { Ok(remote_info(state)) }
 }
 
 /// The webview's answer to a relayed request.
@@ -177,6 +216,7 @@ mod tests {
         assert!(host_ok("localhost:47110"));
         assert!(host_ok("kaans-mac.local:47110"));
         assert!(host_ok("[::1]:47110"));
+        assert!(host_ok("kaans-mac.tail1234.ts.net:47110"));
         assert!(!host_ok("evil.example.com:47110"));
         assert!(!host_ok(""));
     }
@@ -187,6 +227,13 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert_ne!(a, random_token());
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+    }
+
+    #[test]
+    fn finds_tailscale_address() {
+        let ifc = "lo0: flags\n\tinet 127.0.0.1 netmask 0xff000000\nen0: flags\n\tinet 192.168.1.20 netmask\nutun4: flags\n\tinet 100.101.7.12 --> 100.101.7.12 netmask 0xffffffff\n";
+        assert_eq!(parse_tailscale(ifc).as_deref(), Some("100.101.7.12"));
+        assert_eq!(parse_tailscale("\tinet 100.20.0.1 netmask"), None, "outside 100.64.0.0/10");
     }
 
     #[test]

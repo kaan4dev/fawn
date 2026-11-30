@@ -553,3 +553,8 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 #remote-box .remote-actions { display: flex; gap: 8px; }
 #remote-box button { font-size: 12px; padding: 5px 12px; border-radius: 6px; color: var(--text); background: #34353b; }
 #remote-box button.primary { background: #e7e5e1; color: #18191c; font-weight: 600; }
+
+/* never let launcher labels spill out of their buttons, however narrow the sidebar */
+.launch { overflow: hidden; }
+.launch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.launch .ic { flex: none; }

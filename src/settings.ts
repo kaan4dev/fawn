@@ -27,6 +27,8 @@ export interface Settings {
   phoneNotify: boolean;
   /** Phone control server; started again on launch when on. */
   remote: boolean;
+  /** Keep the Mac awake while phone control is on. */
+  keepAwake: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -48,6 +50,7 @@ const DEFAULTS: Settings = {
   phone: "",
   phoneNotify: false,
   remote: false,
+  keepAwake: true,
 };
 
 const KEY = "fawn.settings.v1";
