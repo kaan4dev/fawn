@@ -75,6 +75,8 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘⇧N | Project notes |
 | ⌘⇧M | Preview uses the whole window |
 | ⌘K | Clear terminal |
+| ⌘⌫, ⌥⌫ | Delete the line, the previous word |
+| ⌘← ⌘→, ⌥← ⌥→ | Start or end of line, move by word |
 | ⌘+, ⌘−, ⌘0 | Text size |
 | ⌘B | Show or hide the sidebar |
 | ⌘, | Settings |

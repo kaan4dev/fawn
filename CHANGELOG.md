@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- ⌘⌫ deletes the whole line in the terminal, ⌥⌫ the previous word. ⌘← and ⌘→ jump to the start and end of the line, ⌥← and ⌥→ move by word.
+- "Type Path for AI" in notes works with any assistant.
+
 ## 0.3.0
 
 - A real spreadsheet editor: fonts, sizes, bold, italic, underline, strikethrough, text and fill colours, alignment, wrapping, borders, merged cells, number formats (₺, $, €, percent, dates like 15.03.2023), more or fewer decimals.

@@ -267,7 +267,7 @@ export class Preview {
     };
 
     bar.append(seg,
-      btn("Type Path for Claude", "Types the notes file path into the terminal, so Claude or Codex can read it", () => this.onTypePath(file)),
+      btn("Type Path for AI", "Types the notes file path into the terminal, so the AI assistant you are using can read it", () => this.onTypePath(file)),
       btn("Show in Finder", "Show the notes file", () => invoke("reveal_in_finder", { path: file })),
       status);
     await render();

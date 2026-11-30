@@ -322,7 +322,14 @@ export class Tabs {
 
     term.onData((d) => invoke("pty_write", { id: tab.ptyId, data: d }));
     term.onResize(({ cols, rows }) => invoke("pty_resize", { id: tab.ptyId, cols, rows }));
-    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && isAppShortcut(e)));
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      if (isAppShortcut(e)) return false;
+      // macOS text editing keys, the way Terminal and iTerm map them for shells and TUIs.
+      const seq = macEditKey(e);
+      if (seq) { invoke("pty_write", { id: tab.ptyId, data: seq }); e.preventDefault(); return false; }
+      return true;
+    });
     el.addEventListener("mousedown", () => { if (this.active !== tab) this.activate(tab); });
     this.wireTerminal(tab);
 
@@ -733,6 +740,25 @@ export class Tabs {
     };
     localStorage.setItem(STORE, JSON.stringify(data));
   }
+}
+
+/**
+ * ⌘⌫ deletes the whole line, ⌥⌫ the previous word, ⌘←/⌘→ go to the start or end of the
+ * line and ⌥←/⌥→ move by word. Returns the bytes to send, or null for any other key.
+ */
+export function macEditKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "altKey" | "ctrlKey" | "shiftKey">): string | null {
+  if (e.ctrlKey || e.shiftKey) return null;
+  if (e.metaKey && !e.altKey) {
+    if (e.key === "Backspace") return "\x15";       // Ctrl-U: kill the line
+    if (e.key === "ArrowLeft") return "\x01";       // Ctrl-A: start of line
+    if (e.key === "ArrowRight") return "\x05";      // Ctrl-E: end of line
+  }
+  if (e.altKey && !e.metaKey) {
+    if (e.key === "Backspace") return "\x17";       // Ctrl-W: previous word
+    if (e.key === "ArrowLeft") return "\x1bb";      // Esc-b: word back
+    if (e.key === "ArrowRight") return "\x1bf";     // Esc-f: word forward
+  }
+  return null;
 }
 
 /** Shortcuts the app owns; xterm must not swallow them. */
