@@ -380,6 +380,17 @@ export class Tabs {
       macOptionIsMeta: false, // Turkish layout needs ⌥ for @, [, ], {, }, |
       macOptionClickForcesSelection: true,
       theme: THEME,
+      // Hyperlinks the program prints itself (OSC 8; Claude Code links the files it writes).
+      // Without this, xterm hands them to the system and a .md opens in whatever app owns it.
+      linkHandler: {
+        allowNonHttpProtocols: true,
+        activate: (e, uri) => {
+          if (!e.metaKey) return;
+          if (/^https?:\/\//i.test(uri)) return this.onLink(uri, e.altKey);
+          const m = uri.match(/^file:\/\/(?:localhost)?(\/[^#?]*)(?:#L?(\d+))?/i);
+          if (m) { try { this.onFileLink(decodeURIComponent(m[1]), Number(m[2] ?? 0)); } catch { /* bad escape */ } }
+        },
+      },
     });
     const fit = new FitAddon();
     const search = new SearchAddon();
