@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+
+- ⌘-click opens relative paths with Turkish (or any) letters and with & % = ~ # in their names, like `t&b-ortak/archive/notes.txt`.
+- The Fawn logo sits at the top left, next to the window buttons.
+
 ## 0.10.0
 
 - The task queue knows when a task is really done: it reads Claude's and Codex's own session files instead of guessing from quiet output. A permission question or a long command no longer sends the next task early, and starting a queue while the agent is busy no longer skips the first task.

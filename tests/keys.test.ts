@@ -48,6 +48,12 @@ describe("paths in terminal output", () => {
     const [f] = findPaths("Notu yazdım: reports/ingilizce/sorun-2026-12-01.txt. Metin aynı.", "/proj", "/h");
     expect(f.candidates[0].path).toBe("/proj/reports/ingilizce/sorun-2026-12-01.txt");
   });
+  it("finds relative paths with & and Turkish letters", () => {
+    expect(findPaths("Teşhis kontrolü: t&b-ortak/archive/TESHIS_TB_DEGERLER_0212.txt dosyasındaki", "/p", "/h")[0].candidates[0].path)
+      .toBe("/p/t&b-ortak/archive/TESHIS_TB_DEGERLER_0212.txt");
+    expect(findPaths("bak: raporlar/çalışma-özeti.md", "/p", "/h")[0].candidates[0].path).toBe("/p/raporlar/çalışma-özeti.md");
+    expect(findPaths("ölçüm.py dosyası", "/p", "/h")[0].candidates[0].path).toBe("/p/ölçüm.py");
+  });
   it("falls back to the project root for relative paths", () => {
     const [f] = findPaths("see src/app.ts", "/proj/sub", "/h", "/proj");
     expect(f.candidates.map((c) => c.path)).toEqual(["/proj/sub/src/app.ts", "/proj/src/app.ts"]);

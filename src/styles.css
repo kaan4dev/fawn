@@ -47,6 +47,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 #app.no-side #sidebar { visibility: hidden; }
 
 .titlebar { height: 40px; flex: none; }
+/* The fawn, right of the window buttons. Not clickable: the bar stays draggable. */
+#sidebar .titlebar { display: flex; align-items: center; padding-left: 84px; }
+.brand { display: flex; align-items: center; gap: 7px; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.brand svg { width: 19px; height: 21px; }
+.brand span { font-size: 13px; font-weight: 650; letter-spacing: -0.01em; color: var(--muted); }
 
 .tool {
   width: 26px; height: 24px; border-radius: 6px;

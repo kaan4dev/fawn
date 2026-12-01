@@ -17,7 +17,8 @@ export function findPaths(line: string, cwd: string, home: string, root?: string
   }
   // Relative paths like src/app.ts:42 (no spaces), also at the end of a sentence ("…/notes.txt.").
   // Tried against the terminal's folder first, then the project root (agents print root-relative paths).
-  for (const m of line.matchAll(/(?<![\w/~.-])((?:\.{1,2}\/)?[\w@+-][\w@.+\/-]*\.[A-Za-z0-9]{1,10})(?=$|[\s:'"`),;!?\]]|\.(?:$|[\s)'"`]))/g)) {
+  // Letters in any script (Turkish file names) and the punctuation real names use: & % = ~ # , +
+  for (const m of line.matchAll(/(?<![\p{L}\p{N}_/~.&-])((?:\.{1,2}\/)?[\p{L}\p{N}_@+&-][\p{L}\p{N}_@.+&%=~#\/-]*\.[\p{L}\p{N}]{1,10})(?=$|[\s:'"`),;!?\]]|\.(?:$|[\s)'"`]))/gu)) {
     if (taken.has(m.index!) || /^https?:/.test(m[1]) || !m[1].includes("/") && !/\.\w+$/.test(m[1])) continue;
     const candidates = [{ path: abs(m[1]), len: m[1].length }];
     if (root && root !== cwd && !m[1].startsWith("..")) candidates.push({ path: `${root}/${m[1].replace(/^\.\//, "")}`, len: m[1].length });
