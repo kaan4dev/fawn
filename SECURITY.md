@@ -16,6 +16,10 @@ Fawn is a terminal, so the commands you type run with your permissions; that is 
 
 How this is done is described under "Security notes" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Trust boundary
+
+Fawn's main webview is trusted application code and can call the registered Tauri commands. Those commands can read and write user-selected paths and send input to project terminals; Fawn is a desktop terminal, not an OS sandbox for project files. Treat installed app code and its updates as the authority for those actions. File contents and local web pages shown in previews are untrusted: Markdown and converted Word content are sanitized, and web previews run in a sandboxed iframe without Tauri access. Keep that boundary intact when adding preview formats or HTML rendering.
+
 ## Supported versions
 
 Only the latest release receives fixes. Fawn updates itself, so staying current is automatic.

@@ -39,6 +39,10 @@ jobs:
           v="v$(node -p "require('./package.json').version")"
           [ "$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match package.json version $v"; exit 1; }
 
+      # The Rust crate embeds ../dist, so the interface has to be built before it compiles.
+      - name: Check Rust code
+        run: npx vite build && cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,11 +1,21 @@
 //! The data panel: SQL against SQLite files, CSV/Excel tables, ClickHouse and PostgreSQL.
 //! Read-only unless the user turns that off. Passwords come from the project's Keychain secrets.
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
 const MAX_ROWS: usize = 10_000;
+const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_response_limited(response: impl Read) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    response.take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err("The query result is larger than 16 MB. Narrow the query and try again.".into());
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
 
 #[derive(Serialize, Default)]
 pub struct Table {
@@ -86,8 +96,8 @@ fn clickhouse(url: &str, user: &str, database: &Option<String>, pw: &str, sql: &
     if let Some(db) = database.as_deref().filter(|d| !d.is_empty()) { req = req.query("database", db); }
     let resp = req.timeout(std::time::Duration::from_secs(120)).send_string(sql.trim().trim_end_matches(';'));
     let body = match resp {
-        Ok(r) => r.into_string().map_err(|e| e.to_string())?,
-        Err(ureq::Error::Status(_, r)) => return Err(r.into_string().unwrap_or_default().trim().chars().take(800).collect()),
+        Ok(r) => read_response_limited(r.into_reader())?,
+        Err(ureq::Error::Status(_, r)) => return Err(read_response_limited(r.into_reader()).unwrap_or_default().trim().chars().take(800).collect()),
         Err(e) => return Err(e.to_string()),
     };
     if body.trim().is_empty() { return Ok(Table::default()); }
@@ -165,6 +175,18 @@ pub fn data_table_name(name: String) -> String { table_name(&name) }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_reader_rejects_results_over_the_limit() {
+        let oversized = vec![b'x'; (MAX_RESPONSE_BYTES + 1) as usize];
+        assert!(read_response_limited(oversized.as_slice()).unwrap_err().contains("larger than 16 MB"));
+    }
+
+    #[test]
+    fn response_reader_accepts_results_at_the_limit() {
+        let exact = vec![b'x'; MAX_RESPONSE_BYTES as usize];
+        assert_eq!(read_response_limited(exact.as_slice()).unwrap().len() as u64, MAX_RESPONSE_BYTES);
+    }
 
     #[test]
     fn names() {

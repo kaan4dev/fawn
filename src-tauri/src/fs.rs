@@ -217,6 +217,13 @@ mod tests {
         assert_eq!(super::percent_decode("/Users/a%20b/%C3%A7.xlsx").as_deref(), Some("/Users/a b/ç.xlsx"));
         assert_eq!(super::percent_decode("%zz"), None);
     }
+
+    #[test]
+    fn external_url_opener_rejects_non_web_schemes_and_controls() {
+        assert!(super::open_url("file:///etc/passwd".into()).is_err());
+        assert!(super::open_url("javascript:alert(1)".into()).is_err());
+        assert!(super::open_url("https://example.com\nopen -a Calculator".into()).is_err());
+    }
 }
 
 #[tauri::command]

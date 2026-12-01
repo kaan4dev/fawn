@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.1
+
+- Spreadsheets: font names from a workbook can no longer carry extra CSS into the grid.
+- Database answers larger than 16 MB are refused with a clear message instead of filling memory.
+- Releases now run clippy and the Rust tests before building.
+- More tests: URL opener, session ids, grid styles, conversation picker; some code moved into smaller modules.
+
 ## 0.8.0
 
 Phone control, hardened after an independent security review ([details](docs/phone-security.md)):

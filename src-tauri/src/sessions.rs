@@ -112,3 +112,17 @@ pub async fn agent_sessions(root: String) -> Vec<Session> {
 pub fn valid_session_id(id: String) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::valid_session_id;
+
+    #[test]
+    fn session_ids_allow_only_the_shell_safe_agent_alphabet() {
+        assert!(valid_session_id("abc-123_X".into()));
+        assert!(!valid_session_id("".into()));
+        assert!(!valid_session_id("abc; touch /tmp/pwned".into()));
+        assert!(!valid_session_id("é".into()));
+        assert!(!valid_session_id("x".repeat(81)));
+    }
+}

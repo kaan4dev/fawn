@@ -34,6 +34,9 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `office.ts` | Word view/edit and the entry point for spreadsheets. docx-preview, Mammoth and docx are imported only when such a file opens. |
 | `grid.ts` | The spreadsheet editor: virtualised grid over an ExcelJS workbook, formulas via fast-formula-parser, formatting toolbar, undo, clipboard. |
 | `gridlib.ts` | Pure spreadsheet helpers (references, number formats, theme colours). Unit tested. |
+| `pathlib.ts` | Pure path detection for terminal output, including paths with spaces and line numbers. Unit tested. |
+| `sessionpicker.ts` / `sessionlib.ts` | Conversation picker UI and pure timestamp labels. |
+| `gridstyle.ts` | Workbook cell style to CSS conversion, tested separately from the virtualized grid. |
 | `pdftools.ts` | PDF page tools on pdf-lib: rotate, delete, extract, merge. |
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
 | `panels.ts` | Project overview, git review, secrets, prompt library and search everywhere, rendered into the preview. |
@@ -75,15 +78,18 @@ A terminal counts as Claude or Codex when its foreground process's executable pa
 
 ## Security notes
 
-The webview can write into terminals, which means any script running in it can run commands. So:
+The main webview is trusted app code with access to registered Tauri commands; Fawn is not an OS sandbox for project files. Previewed content is untrusted and must never inherit that access. So:
 
 - Markdown and Word HTML go through DOMPurify. Nothing else is inserted as HTML without escaping.
 - Web pages in the preview run in a sandboxed iframe without `allow-same-origin`.
+- The webview's CSP blocks scripts from inline content and external origins; only the explicit local preview frames are allowed.
 - `open_url` accepts only http(s); `open_external` only existing local paths.
 - Session ids and custom shells are validated before they reach a shell.
 - Saving writes to a temporary file and renames it, after backing up the original.
 - Secrets go from the Keychain (`secrets.rs`, Security framework) straight into a terminal's environment in `pty.rs`; they never reach the webview, a file or a command line. The PTY reader masks their values in output.
 - The environment Fawn was started with is cleaned of other tools' session variables (Claude Code, VS Code, iTerm, tmux) before a shell starts.
+
+ClickHouse responses are capped at 16 MiB and returned rows at 10,000. Keep limits on response bytes as well as row counts when adding remote data sources.
 
 ## Python environments
 

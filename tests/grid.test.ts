@@ -2,8 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ message: vi.fn(), ask: vi.fn() }));
 vi.mock("@tauri-apps/api/menu", () => ({ Menu: { new: vi.fn() } }));
-import { colIndex, parseRef, fixFormat, themeColor } from "../src/gridlib";
-import { parseNumber, shiftFormula } from "../src/grid";
+import { colIndex, parseRef, fixFormat, themeColor, parseNumber, shiftFormula } from "../src/gridlib";
 import FormulaParser from "fast-formula-parser";
 const SSF = (FormulaParser as any).SSF;
 

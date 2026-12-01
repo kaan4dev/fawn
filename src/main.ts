@@ -16,6 +16,8 @@ import { settings, update as updateSettings, onSettings, reset as resetSettings 
 import { createPanels } from "./panels";
 import { detectChoices, validChoice } from "./phonelib";
 import { DONATE_URL } from "./links";
+import { AGENT, pickSession } from "./sessionpicker";
+import { ago } from "./sessionlib";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 hydrateIcons();
@@ -114,7 +116,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       { text: "Overview", action: () => { tabs.switchWs(w); panels.overview(w); } },
       { text: "Secrets…", action: () => { tabs.switchWs(w); panels.secrets(w); } },
       { text: "Review Changes", action: () => { tabs.switchWs(w); panels.review(w); } },
-      { text: "Past Conversations…", action: () => pickSession(null, w) },
+      { text: "Past Conversations…", action: () => pickSession(null, w, tabs) },
       null,
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameWs(w, v)) },
       { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: w.root }) },
@@ -212,49 +214,16 @@ async function closeProject(w: Workspace) {
   tabs.closeWs(w);
 }
 
-const AGENT = { claude: "Claude", codex: "Codex" } as const;
 function agentItems(kind: "claude" | "codex", w: Workspace): Item[] {
   return [
     { text: "New Session", action: () => tabs.goAI(kind, true, w, "new") },
     { text: "Continue Last Session", action: () => tabs.goAI(kind, true, w, "continue") },
-    { text: "Choose a Session…", action: () => pickSession(kind, w) },
+    { text: "Choose a Session…", action: () => pickSession(kind, w, tabs) },
     null,
     { text: kind === "claude" ? "Skip Permissions" : "YOLO (Skip Approvals and Sandbox)", checked: yolo(kind), action: () => setYolo(kind, !yolo(kind)) },
   ];
 }
 function agentMenu(kind: "claude" | "codex", w: Workspace) { popup(agentItems(kind, w)); }
-
-interface Session { agent: "claude" | "codex"; id: string; title: string; updated: number }
-function ago(ms: number) {
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  const d = Math.round(h / 24);
-  return d < 30 ? `${d} d ago` : new Date(ms).toLocaleDateString();
-}
-/** Past conversations of this project, searchable; Enter resumes one in a new terminal. */
-async function pickSession(kind: "claude" | "codex" | null, w: Workspace) {
-  let all: Session[] | null = null;
-  palette.openList({
-    placeholder: `Resume a ${kind ? AGENT[kind] : "Claude or Codex"} conversation in ${w.name}`,
-    empty: "No past conversations for this project.",
-    onClose: () => tabs.active?.term.focus(),
-    items: async (q) => {
-      all ??= (await invoke<Session[]>("agent_sessions", { root: w.root })).filter((s) => !kind || s.agent === kind);
-      return all
-        .map((s) => ({ s, score: palette.fuzzy(q, s.title, 0) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => (q ? b.score - a.score : 0))
-        .map(({ s }) => ({
-          label: s.title,
-          detail: `${AGENT[s.agent]}, ${ago(s.updated)}`,
-          run: () => tabs.goAI(s.agent, true, w, { session: s.id }),
-        }));
-    },
-  });
-}
 
 // ---------- native context menus ----------
 type Item = { text: string; action?: () => void; enabled?: boolean; checked?: boolean; items?: Item[] } | null;
@@ -517,7 +486,7 @@ $("btn-shot").onclick = () => void tabs.screenshotTo();
 $("btn-queue").onclick = () => panels.queue();
 $("git-row").onclick = () => panels.review();
 $("proj-name").onclick = () => panels.overview();
-$("btn-history").onclick = () => pickSession(null, tabs.activeWs);
+$("btn-history").onclick = () => pickSession(null, tabs.activeWs, tabs);
 $("proj-path").onclick = () => invoke("reveal_in_finder", { path: tabs.activeWs.root });
 $("btn-hidden").onclick = async () => {
   await tree.setHidden(!tree.hidden);
@@ -747,7 +716,7 @@ function commands(): Cmd[] {
     { label: "Claude: Continue Last Session", run: agent("claude", "continue") },
     { label: "Codex: New Session", run: agent("codex", "new") },
     { label: "Codex: Continue Last Session", run: agent("codex", "continue") },
-    { label: "Past Conversations…", run: () => void pickSession(null, ws) },
+    { label: "Past Conversations…", run: () => void pickSession(null, ws, tabs) },
     { label: "Ask Claude and Codex Together…", keys: "⌘⇧Enter", run: () => askBothPrompt() },
     { label: "Prompt Library…", keys: "⌘;", when: () => settings.promptLibrary, run: () => void panels.prompts() },
     { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },

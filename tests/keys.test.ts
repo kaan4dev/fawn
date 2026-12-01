@@ -2,7 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn() }));
-import { macEditKey } from "../src/tabs";
+import { agentCommand, macEditKey } from "../src/tabs";
+import { findPaths } from "../src/pathlib";
+
+vi.stubGlobal("localStorage", { getItem: () => "off" });
 
 const k = (key: string, mods: Partial<{ metaKey: boolean; altKey: boolean; ctrlKey: boolean; shiftKey: boolean }> = {}) =>
   macEditKey({ key, metaKey: false, altKey: false, ctrlKey: false, shiftKey: false, ...mods });
@@ -25,7 +28,6 @@ describe("macOS editing keys in the terminal", () => {
   });
 });
 
-import { findPaths } from "../src/tabs";
 describe("paths in terminal output", () => {
   const line = "  /Users/me/Library/Mobile Documents/com~apple~CloudDocs/t4/credentials.md";
   it("offers cuts at spaces for absolute paths, longest first", () => {
@@ -44,5 +46,13 @@ describe("paths in terminal output", () => {
   });
   it("ignores URLs", () => {
     expect(findPaths("https://example.com/a.js", "/cwd", "/h").filter((f) => f.candidates[0].path.includes("example"))).toEqual([]);
+  });
+});
+
+describe("resuming agent sessions", () => {
+  it("accepts only shell-safe session IDs", () => {
+    expect(agentCommand("claude", { session: "abc-123_X" })).toBe("claude --resume abc-123_X");
+    expect(agentCommand("codex", { session: "abc-123_X" })).toBe("codex resume abc-123_X");
+    expect(agentCommand("claude", { session: "abc; touch /tmp/pwned" })).toBe("claude");
   });
 });

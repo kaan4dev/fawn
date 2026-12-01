@@ -9,7 +9,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { message, ask } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
 import { parseCsv, toCsv, colName } from "./sheet";
-import { fixFormat, colIndex, parseRef, themeColor } from "./gridlib";
+import { fixFormat, parseRef, parseNumber, shiftFormula } from "./gridlib";
+import { styleCss } from "./gridstyle";
+export { parseNumber, shiftFormula } from "./gridlib";
 
 type WS = ExcelJS.Worksheet;
 type Pos = { r: number; c: number }; // 1-based, like Excel
@@ -1113,67 +1115,3 @@ function clone<T>(v: T): T {
 }
 
 function addr(p: Pos) { return colName(p.c - 1) + p.r; }
-
-/** "1.234,56", "1,234.56", "1234.5", "-3" → number; anything else → null. */
-export function parseNumber(t: string): number | null {
-  const s = t.replace(/\s/g, "");
-  if (!/^[-+]?[\d.,]+$/.test(s) || !/\d/.test(s)) return null;
-  let norm = s;
-  if (s.includes(",") && s.includes(".")) norm = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
-  else if (s.includes(",")) norm = /,\d{3}$/.test(s) && !/^[-+]?0,/.test(s) && (s.match(/,/g)!.length > 1 || s.length > 5) ? s.replace(/,/g, "") : s.replace(",", ".");
-  else if ((s.match(/\./g) ?? []).length > 1) norm = s.replace(/\./g, "");
-  const n = Number(norm);
-  return Number.isFinite(n) ? n : null;
-}
-
-/** Move relative references in a formula, as Excel does when a formula is pasted elsewhere. */
-export function shiftFormula(f: string, dr: number, dc: number): string {
-  return f.replace(/("[^"]*")|(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\w(])/g, (m, str, cAbs, col, rAbs, row) => {
-    if (str) return m;
-    const c = cAbs ? col : colName(Math.max(0, colIndex(col) + dc));
-    const r = rAbs ? row : String(Math.max(1, Number(row) + dr));
-    return `${cAbs}${c}${rAbs}${r}`;
-  });
-}
-
-function argb(color: any, wb: ExcelJS.Workbook): string | null {
-  if (!color) return null;
-  if (color.argb && /^[0-9A-F]{8}$/i.test(color.argb)) return "#" + color.argb.slice(2);
-  if (color.theme !== undefined) return themeColor(color.theme, color.tint ?? 0, wb);
-  return null;
-}
-
-function styleCss(cell: ExcelJS.Cell, value: any, wb: ExcelJS.Workbook): string {
-  let css = "";
-  const f: any = cell.font;
-  if (f) {
-    if (f.name) css += `font-family:"${f.name.replace(/"/g, "")}",-apple-system,sans-serif;`;
-    if (f.size) css += `font-size:${Math.round(f.size * 4 / 3)}px;`;
-    if (f.bold) css += "font-weight:700;";
-    if (f.italic) css += "font-style:italic;";
-    const deco = [f.underline ? "underline" : "", f.strike ? "line-through" : ""].filter(Boolean).join(" ");
-    if (deco) css += `text-decoration:${deco};`;
-    const col = argb(f.color, wb);
-    if (col) css += `color:${col};`;
-  }
-  const fill: any = cell.fill;
-  if (fill?.type === "pattern" && fill.pattern !== "none") {
-    const col = argb(fill.fgColor, wb) ?? argb(fill.bgColor, wb);
-    if (col) css += `background:${col};`;
-  }
-  const a: any = cell.alignment ?? {};
-  const h = a.horizontal ?? (typeof value === "number" ? "right" : typeof value === "boolean" || (typeof value === "string" && /^#/.test(value)) ? "center" : "left");
-  css += `justify-content:${h === "center" || h === "centerContinuous" ? "center" : h === "right" ? "flex-end" : "flex-start"};`;
-  css += `align-items:${a.vertical === "top" ? "flex-start" : a.vertical === "middle" ? "center" : "flex-end"};`;
-  if (a.wrapText) css += "white-space:normal;";
-  if (a.indent) css += `padding-left:${4 + a.indent * 10}px;`;
-  const b: any = cell.border;
-  if (b) for (const side of ["top", "right", "bottom", "left"]) {
-    const s = b[side];
-    if (!s?.style) continue;
-    const w = s.style === "thick" ? 3 : s.style === "medium" || s.style.startsWith("medium") ? 2 : 1;
-    const kind = /dash|dot/i.test(s.style) ? "dashed" : s.style === "double" ? "double" : "solid";
-    css += `border-${side}:${s.style === "double" ? 3 : w}px ${kind} ${argb(s.color, wb) ?? "#000"};`;
-  }
-  return css;
-}
