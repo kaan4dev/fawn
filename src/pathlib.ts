@@ -1,5 +1,5 @@
 /** Resolve path-looking spans printed in a terminal without running them as commands. */
-export function findPaths(line: string, cwd: string, home: string) {
+export function findPaths(line: string, cwd: string, home: string, root?: string) {
   const out: { start: number; candidates: { path: string; len: number }[] }[] = [];
   const abs = (p: string) => (p.startsWith("~/") ? home + p.slice(1) : p.startsWith("/") ? p : `${cwd}/${p.replace(/^\.\//, "")}`);
   const taken = new Set<number>();
@@ -15,10 +15,13 @@ export function findPaths(line: string, cwd: string, home: string) {
       .map((c) => ({ path: abs(c), len: c.length }));
     if (candidates.length) { out.push({ start, candidates }); taken.add(start); }
   }
-  // Relative paths like src/app.ts:42 (no spaces).
-  for (const m of line.matchAll(/(?<![\w/~.-])((?:\.{1,2}\/)?[\w@+-][\w@.+\/-]*\.[A-Za-z0-9]{1,10})(?=$|[\s:'"`),;\]])/g)) {
+  // Relative paths like src/app.ts:42 (no spaces), also at the end of a sentence ("…/notes.txt.").
+  // Tried against the terminal's folder first, then the project root (agents print root-relative paths).
+  for (const m of line.matchAll(/(?<![\w/~.-])((?:\.{1,2}\/)?[\w@+-][\w@.+\/-]*\.[A-Za-z0-9]{1,10})(?=$|[\s:'"`),;!?\]]|\.(?:$|[\s)'"`]))/g)) {
     if (taken.has(m.index!) || /^https?:/.test(m[1]) || !m[1].includes("/") && !/\.\w+$/.test(m[1])) continue;
-    out.push({ start: m.index!, candidates: [{ path: abs(m[1]), len: m[1].length }] });
+    const candidates = [{ path: abs(m[1]), len: m[1].length }];
+    if (root && root !== cwd && !m[1].startsWith("..")) candidates.push({ path: `${root}/${m[1].replace(/^\.\//, "")}`, len: m[1].length });
+    out.push({ start: m.index!, candidates });
   }
   return out.slice(0, 16);
 }

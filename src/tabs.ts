@@ -471,7 +471,7 @@ export class Tabs {
     term.registerLinkProvider({
       provideLinks: async (y, done) => {
         const logical = logicalLine(term, y - 1);
-        const found = findPaths(logical.text, tab.cwd, homeDir);
+        const found = findPaths(logical.text, tab.cwd, homeDir, tab.ws.root);
         if (!found.length) return done(undefined);
         const kinds = await invoke<number[]>("paths_exist", { paths: found.flatMap((f) => f.candidates.map((c) => c.path)) });
         const links: import("@xterm/xterm").ILink[] = [];

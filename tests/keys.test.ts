@@ -44,6 +44,14 @@ describe("paths in terminal output", () => {
     expect(findPaths("open ~/notes.md", "/cwd", "/h")[0].candidates[0].path).toBe("/h/notes.md");
     expect(findPaths("error in src/app.ts:12", "/proj", "/h")[0].candidates[0].path).toBe("/proj/src/app.ts");
   });
+  it("finds relative paths at the end of a sentence", () => {
+    const [f] = findPaths("Notu yazdım: reports/ingilizce/sorun-2026-12-01.txt. Metin aynı.", "/proj", "/h");
+    expect(f.candidates[0].path).toBe("/proj/reports/ingilizce/sorun-2026-12-01.txt");
+  });
+  it("falls back to the project root for relative paths", () => {
+    const [f] = findPaths("see src/app.ts", "/proj/sub", "/h", "/proj");
+    expect(f.candidates.map((c) => c.path)).toEqual(["/proj/sub/src/app.ts", "/proj/src/app.ts"]);
+  });
   it("ignores URLs", () => {
     expect(findPaths("https://example.com/a.js", "/cwd", "/h").filter((f) => f.candidates[0].path.includes("example"))).toEqual([]);
   });
