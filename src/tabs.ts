@@ -13,7 +13,16 @@ import { findPaths } from "./pathlib";
 export type Kind = "shell" | "claude" | "codex";
 
 
-export interface Queue { items: string[]; done: number; running: boolean; /** Started from the phone: paused when phone control turns off. */ fromPhone?: boolean }
+export interface Queue {
+  items: string[];
+  /** Tasks finished; `items[done]` is the current or next one. */
+  done: number;
+  running: boolean;
+  /** When `items[done]` was typed into the terminal (ms since epoch); unset until it is. */
+  sentAt?: number;
+  /** Started from the phone: paused when phone control turns off. */
+  fromPhone?: boolean;
+}
 
 export interface Workspace {
   id: number;
@@ -546,31 +555,66 @@ export class Tabs {
     }
   }
 
-  /** Start (or resume) a tab's queue: sends the next prompt now if the agent is idle. */
+  /** Start (or resume) a tab's queue. The next task goes out as soon as the agent is idle. */
   startQueue(t: Tab) {
     const q = t.queue;
     if (!q || q.done >= q.items.length) return;
     q.running = true;
-    const idle = performance.now() - t.lastOutput > 2500;
-    if (idle) this.sendPrompt(t, q.items[q.done]);
     this.save();
     this.onChange();
+    void this.stepQueue(t);
   }
 
-  /** An agent finished: note what it changed, move its queue on, then tell the app. */
+  /**
+   * Move a running queue along. A task counts as done only when the agent's own transcript
+   * (Claude's or Codex's session file) records the end of the turn that task started, so a
+   * pause in output, a permission question or a long tool call never sends the next task early.
+   * Agents without a readable transcript fall back to "quiet for a while after answering".
+   */
+  private queueBusy = new Set<Tab>();
+  private async stepQueue(t: Tab) {
+    const q = t.queue;
+    if (!q?.running || this.queueBusy.has(t)) return;
+    this.queueBusy.add(t);
+    try {
+      const quiet = performance.now() - t.lastOutput;
+      if (q.sentAt === undefined) {
+        // Not sent yet: wait until the agent has been idle a moment, then type it.
+        if (q.done >= q.items.length) { q.running = false; return; }
+        if (quiet < 4000) return;
+        q.sentAt = Date.now();
+        this.sendPrompt(t, q.items[q.done]);
+        this.save();
+        this.onChange();
+        return;
+      }
+      if (Date.now() - q.sentAt < 5000) return;
+      const kind = this.effectiveKind(t);
+      const turn = kind === "shell" ? "unknown"
+        : await invoke<string>("agent_turn", { kind, cwd: t.cwd, prompt: q.items[q.done], since: q.sentAt }).catch(() => "unknown");
+      if (t.queue !== q || !q.running || q.sentAt === undefined) return;
+      const over = turn === "done"
+        // No transcript found: answered (output after sending) and quiet for 10 s.
+        || turn === "unknown" && quiet > 10000 && Date.now() - q.sentAt > 15000;
+      if (!over || quiet < 1500) return;
+      q.done++;
+      q.sentAt = undefined;
+      const finished = q.done >= q.items.length;
+      if (finished) q.running = false;
+      this.save();
+      this.onChange();
+      this.onQueueStep(t, finished);
+    } finally { this.queueBusy.delete(t); }
+  }
+  /** A queued task finished (and the next one will go out), or the whole queue did. */
+  onQueueStep: (t: Tab, queueDone: boolean) => void = () => {};
+
+  /** An agent finished: note what it changed, then tell the app. */
   private async finish(t: Tab) {
     const since = t.burstWall - 1500;
     const files = since > 0 ? await invoke<string[]>("files_changed_since", { root: t.ws.root, since }).catch(() => []) : [];
     t.lastRun = { at: Date.now(), files };
-    let queueDone = false;
-    const q = t.queue;
-    if (q?.running) {
-      q.done++;
-      if (q.done < q.items.length) this.sendPrompt(t, q.items[q.done]);
-      else { q.running = false; queueDone = true; }
-      this.save();
-    }
-    this.onFinished(t, files, queueDone);
+    if (!t.queue?.running) this.onFinished(t, files, false);
     this.onChange();
   }
   onLink: (url: string, external: boolean) => void = () => {};
@@ -900,6 +944,7 @@ export class Tabs {
         t.burstStart = 0;
       }
     }
+    for (const t of this.tabs) if (t.queue?.running) void this.stepQueue(t);
     if (changed) this.save();
     this.onChange(); // also refreshes busy/ready dots
   }

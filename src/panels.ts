@@ -370,7 +370,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
         // Status line and the one action that matters now.
         const head = el("div", "qhead");
         const state = !total ? "empty" : done >= total ? "done" : q!.running ? "running" : done ? "paused" : "ready";
-        const label = { empty: "No tasks yet", ready: `${total} task${total === 1 ? "" : "s"} ready`, running: `Working on ${done + 1} of ${total}`, paused: `Paused before ${done + 1} of ${total}`, done: `All ${total} done` }[state];
+        const label = { empty: "No tasks yet", ready: `${total} task${total === 1 ? "" : "s"} ready`, running: q?.sentAt ? `Working on ${done + 1} of ${total}` : `Sending ${done + 1} of ${total} when the agent is free`, paused: q?.sentAt ? `Paused; task ${done + 1} of ${total} is still with the agent` : `Paused before ${done + 1} of ${total}`, done: `All ${total} done` }[state];
         const pill = el("span", `qpill ${state}`);
         pill.append(el("span", "qdot"), el("span", "", label));
         head.appendChild(pill);
@@ -389,7 +389,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           const empty = el("div", "qempty");
           empty.append(
             el("p", "qlead", "Line up work for this agent."),
-            el("p", "odim", "Add tasks below and press Start. Fawn sends the first, waits until the agent is done, then sends the next, so you can leave a list running and come back to the results."),
+            el("p", "odim", "Add tasks below and press Start. Fawn types the first into this terminal, waits until Claude or Codex records that it has finished (a question for you, or a long command, is not finished), then types the next."),
           );
           body.appendChild(empty);
           return;
@@ -403,12 +403,12 @@ Write tests for {{what}}. Use the test setup the project already has and run the
         }
         const list = el("ol", "qlist");
         q!.items.forEach((item, i) => {
-          const st = i < done ? "done" : i === done && q!.running ? "now" : "next";
+          const st = i < done ? "done" : i === done && (q!.running || q!.sentAt) ? "now" : "next";
           const li = el("li", st);
           const num = el("span", "qnum", st === "done" ? "✓" : String(i + 1));
           const text = el("span", "qtext", item);
           li.append(num, text);
-          if (st === "now") li.appendChild(el("span", "qtag", "Working"));
+          if (st === "now") li.appendChild(el("span", "qtag", q!.sentAt ? "Working" : "Waiting"));
           if (st === "next") {
             const rm = el("button", "qrm");
             rm.title = "Remove this task";

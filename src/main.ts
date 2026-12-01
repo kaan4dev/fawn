@@ -886,15 +886,18 @@ let canNotify = false;
   canNotify = await isPermissionGranted();
   if (!canNotify) canNotify = (await requestPermission()) === "granted";
 })();
-tabs.onFinished = (t, files, queueDone) => {
-  const away = !(document.hasFocus() && tabs.visible().includes(t));
-  if (!away) return;
+function tell(t: Tab, what: string, detail: string) {
+  if (document.hasFocus() && tabs.visible().includes(t)) return; // you are looking at it
+  if (canNotify && settings.notifications) sendNotification({ title: what, body: `${t.ws.name}.${detail}` });
+  if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${detail}` }).catch(() => {});
+}
+tabs.onFinished = (t, files) => {
   const names = files.slice(0, 3).map((f) => f.split("/").pop()).join(", ");
-  const changed = files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}: ${names}${files.length > 3 ? "…" : ""}.` : "";
-  const what = queueDone ? `${tabs.title(t)} finished its task queue` : `${tabs.title(t)} is done`;
-  const next = t.queue?.running ? ` Next task ${t.queue.done + 1} of ${t.queue.items.length} sent.` : "";
-  if (canNotify && settings.notifications) sendNotification({ title: what, body: `${t.ws.name}.${changed}${next}` });
-  if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${changed}${next}` }).catch(() => {});
+  tell(t, `${tabs.title(t)} is done`, files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}: ${names}${files.length > 3 ? "…" : ""}.` : "");
+};
+// A queue tells you once, when its last task is done (each step is visible in the sidebar).
+tabs.onQueueStep = (t, queueDone) => {
+  if (queueDone) tell(t, `${tabs.title(t)} finished its task queue`, ` ${t.queue?.items.length ?? 0} tasks done.`);
 };
 
 // ---------- phone control: answer requests relayed by the Rust server ----------

@@ -107,6 +107,92 @@ pub async fn agent_sessions(root: String) -> Vec<Session> {
     .unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- task queue: is the turn over?
+
+/// Whitespace-normalised start of a prompt, the part that is compared.
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
+}
+
+/// The last `max` bytes of a file as whole lines.
+fn tail_lines(p: &Path, max: u64) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = File::open(p) else { return vec![] };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(max);
+    if f.seek(SeekFrom::Start(start)).is_err() { return vec![] }
+    let mut buf = Vec::new();
+    if f.read_to_end(&mut buf).is_err() { return vec![] }
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if start > 0 && !lines.is_empty() { lines.remove(0); } // first line is cut
+    lines
+}
+
+/// What a transcript says about the turn that started with `prompt`.
+/// Lines are already parsed; `is_prompt` and `is_end` know the agent's format.
+fn turn_in(lines: &[Value], prompt: &str, is_prompt: impl Fn(&Value) -> Option<String>, is_end: impl Fn(&Value) -> bool) -> Option<bool> {
+    let want = norm(prompt);
+    let at = lines.iter().rposition(|v| is_prompt(v).is_some_and(|t| {
+        let t = norm(&t);
+        !want.is_empty() && (t.starts_with(&want) || want.starts_with(&t) && t.len() >= 20 || t.contains("[Pasted text"))
+    }))?;
+    // Over when the agent says so, or when a newer prompt arrived (the turn was interrupted).
+    Some(lines[at + 1..].iter().any(|v| is_end(v) || is_prompt(v).is_some()))
+}
+
+fn claude_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> {
+    let key: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let rd = std::fs::read_dir(home.join(".claude/projects").join(key)).ok()?;
+    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && mtime(p) + 5000 >= since).collect();
+    newest(files, 6).iter().find_map(|p| {
+        let lines: Vec<Value> = tail_lines(p, 4 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        turn_in(&lines, prompt,
+            |v| {
+                if v.get("type")?.as_str()? != "user" || v.get("isMeta").and_then(Value::as_bool) == Some(true) { return None; }
+                match v.get("message")?.get("content")? {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Array(a) => a.iter().find_map(|x| (x.get("type")?.as_str()? == "text").then(|| x.get("text")?.as_str().map(str::to_string)).flatten()),
+                    _ => None,
+                }
+            },
+            |v| v.get("type").and_then(Value::as_str) == Some("system")
+                && matches!(v.get("subtype").and_then(Value::as_str), Some("turn_duration" | "stop_hook_summary")))
+    })
+}
+
+fn codex_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> {
+    let mut files = vec![];
+    walk(&home.join(".codex/sessions"), &mut files, 0);
+    let recent: Vec<PathBuf> = files.into_iter().filter(|p| mtime(p) + 5000 >= since).collect();
+    newest(recent, 6).iter().find_map(|p| {
+        let first = BufReader::new(File::open(p).ok()?).lines().next()?.ok()?;
+        let meta: Value = serde_json::from_str(&first).ok()?;
+        if meta.get("payload")?.get("cwd")?.as_str()? != cwd { return None; }
+        let lines: Vec<Value> = tail_lines(p, 4 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let kind = |v: &Value| v.get("payload").and_then(|p| p.get("type")).and_then(Value::as_str).map(str::to_string);
+        turn_in(&lines, prompt,
+            |v| (kind(v).as_deref() == Some("user_message")).then(|| v.get("payload")?.get("message")?.as_str().map(str::to_string)).flatten(),
+            |v| matches!(kind(v).as_deref(), Some("task_complete" | "turn_aborted")))
+    })
+}
+
+/// For the task queue: "done" once the agent's own transcript records the end of the turn that
+/// `prompt` started, "working" while it has not, "unknown" when no transcript mentions the prompt.
+#[tauri::command]
+pub async fn agent_turn(kind: String, cwd: String, prompt: String, since: u64) -> &'static str {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(home) = dirs::home_dir() else { return "unknown" };
+        let r = match kind.as_str() {
+            "claude" => claude_turn(&cwd, &home, &prompt, since),
+            "codex" => codex_turn(&cwd, &home, &prompt, since),
+            _ => None,
+        };
+        match r { Some(true) => "done", Some(false) => "working", None => "unknown" }
+    }).await.unwrap_or("unknown")
+}
+
 /// Session ids are passed to a shell, so only allow the characters real ids use.
 #[tauri::command]
 pub fn valid_session_id(id: String) -> bool {
@@ -115,7 +201,30 @@ pub fn valid_session_id(id: String) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_session_id;
+    use super::{turn_in, valid_session_id};
+    use serde_json::{json, Value};
+
+    fn claude_prompt(v: &Value) -> Option<String> {
+        (v["type"] == "user").then(|| v["message"]["content"].as_str().map(str::to_string)).flatten()
+    }
+    fn claude_end(v: &Value) -> bool { v["type"] == "system" && v["subtype"] == "turn_duration" }
+
+    #[test]
+    fn a_turn_is_over_only_after_the_agent_says_so() {
+        let p = "ford reposuna git, oradaki dashboardları incele";
+        let start = vec![json!({"type":"user","message":{"content":"earlier"}}), json!({"type":"system","subtype":"turn_duration"}),
+            json!({"type":"user","message":{"content":p}}), json!({"type":"assistant"})];
+        assert_eq!(turn_in(&start, p, claude_prompt, claude_end), Some(false));
+        let mut done = start.clone();
+        done.push(json!({"type":"system","subtype":"turn_duration"}));
+        assert_eq!(turn_in(&done, p, claude_prompt, claude_end), Some(true));
+        // A newer prompt (the user interrupted and typed) also ends it.
+        let mut next = start.clone();
+        next.push(json!({"type":"user","message":{"content":"something else"}}));
+        assert_eq!(turn_in(&next, p, claude_prompt, claude_end), Some(true));
+        // Not sent yet: unknown, never "done" because an older turn ended.
+        assert_eq!(turn_in(&start[..2], p, claude_prompt, claude_end), None);
+    }
 
     #[test]
     fn session_ids_allow_only_the_shell_safe_agent_alphabet() {

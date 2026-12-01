@@ -156,6 +156,7 @@ pub fn run() {
             servers::listening_servers,
             servers::stop_server,
             sessions::agent_sessions,
+            sessions::agent_turn,
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,
