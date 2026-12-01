@@ -21,7 +21,7 @@ pub fn find(cwd: &Path, root: Option<&Path>) -> Option<PathBuf> {
 const PROXY: &[(&str, &str)] = &[
     (".zshenv", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\"\n"),
     (".zprofile", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\"\n"),
-    (".zshrc", "ZDOTDIR=\"${FAWN_USER_ZDOTDIR:-$HOME}\"\n[ -f \"$ZDOTDIR/.zshrc\" ] && source \"$ZDOTDIR/.zshrc\"\nif [ -n \"$FAWN_VENV\" ] && [ -f \"$FAWN_VENV/bin/activate\" ]; then source \"$FAWN_VENV/bin/activate\"; fi\nunset FAWN_VENV FAWN_USER_ZDOTDIR\n"),
+    (".zshrc", "ZDOTDIR=\"${FAWN_USER_ZDOTDIR:-$HOME}\"\n[ -f \"$ZDOTDIR/.zshrc\" ] && source \"$ZDOTDIR/.zshrc\"\nif [ -n \"$FAWN_VENV\" ] && [ -f \"$FAWN_VENV/bin/activate\" ]; then source \"$FAWN_VENV/bin/activate\"; fi\nif [ -n \"$FAWN_BIN\" ]; then PATH=\"$FAWN_BIN:$PATH\"; fi\nunset FAWN_VENV FAWN_USER_ZDOTDIR\n"),
     (".zlogin", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zlogin\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zlogin\"\n"),
 ];
 

@@ -46,11 +46,13 @@ pub struct Spawn {
     project_root: Option<String>,
     /// Activate the project's .venv in this terminal (zsh only).
     venv: Option<bool>,
+    /// Send files that programs `open` to Fawn's preview.
+    catch_open: Option<bool>,
 }
 
 #[tauri::command]
 pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: Channel<String>) -> Result<u32, String> {
-    let Spawn { cols, rows, cwd, shell, project_root, venv } = opts;
+    let Spawn { cols, rows, cwd, shell, project_root, venv, catch_open } = opts;
     let is_zsh = shell.as_deref().filter(|s| !s.is_empty()).map(|s| s.ends_with("/zsh"))
         .unwrap_or_else(|| std::env::var("SHELL").map(|s| s.ends_with("/zsh")).unwrap_or(true));
     let pair = native_pty_system()
@@ -89,16 +91,24 @@ pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: C
         }
     }
     cmd.env("TERM", "xterm-256color");
-    if venv.unwrap_or(false) && is_zsh {
-        let start = std::path::PathBuf::from(cwd_for_venv.clone().unwrap_or_default());
-        if let Some(v) = crate::venv::find(&start, project_root.as_deref().map(std::path::Path::new)) {
-            use tauri::Manager;
-            if let Ok(z) = app.path().app_data_dir().map_err(|e| e.to_string()).and_then(|d| crate::venv::zdotdir(&d).map_err(|e| e.to_string())) {
-                cmd.env("FAWN_USER_ZDOTDIR", std::env::var("ZDOTDIR").unwrap_or_else(|_| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()));
-                cmd.env("ZDOTDIR", z);
-                cmd.env("FAWN_VENV", v);
-            }
-        }
+    use tauri::Manager;
+    let data = app.path().app_data_dir().ok();
+    let start = std::path::PathBuf::from(cwd_for_venv.clone().unwrap_or_default());
+    let venv_dir = if venv.unwrap_or(false) && is_zsh { crate::venv::find(&start, project_root.as_deref().map(std::path::Path::new)) } else { None };
+    // `open file.md` from an agent lands in Fawn's preview (see inbox.rs). The folder goes first
+    // in PATH; zsh gets it again after the user's own startup files, which may reorder PATH.
+    let bin = if catch_open.unwrap_or(false) { data.as_deref().and_then(|d| crate::inbox::install(d).ok()) } else { None };
+    if let Some((bin, inbox)) = &bin {
+        cmd.env("FAWN_BIN", bin);
+        cmd.env("FAWN_INBOX", inbox);
+        let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+        cmd.env("PATH", format!("{}:{path}", bin.to_string_lossy()));
+    }
+    if is_zsh && (venv_dir.is_some() || bin.is_some())
+        && let Some(z) = data.as_deref().and_then(|d| crate::venv::zdotdir(d).ok()) {
+        cmd.env("FAWN_USER_ZDOTDIR", std::env::var("ZDOTDIR").unwrap_or_else(|_| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()));
+        cmd.env("ZDOTDIR", z);
+        if let Some(v) = venv_dir { cmd.env("FAWN_VENV", v); }
     }
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "Fawn");

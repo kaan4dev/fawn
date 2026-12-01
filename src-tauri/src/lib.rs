@@ -2,6 +2,7 @@ mod attach;
 mod convert;
 mod data;
 mod fs;
+mod inbox;
 mod git;
 mod newproject;
 mod notes;
@@ -157,6 +158,7 @@ pub fn run() {
             servers::stop_server,
             sessions::agent_sessions,
             sessions::agent_turn,
+            inbox::open_inbox_take,
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,

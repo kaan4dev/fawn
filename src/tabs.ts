@@ -437,7 +437,7 @@ export class Tabs {
       if (m) { const u = m[m.length - 1].replace(/[).,;]+$/, "").replace("0.0.0.0", "localhost"); if (u !== tab.url) { tab.url = u; this.onChange(); } }
     };
     tab.ptyId = await invoke<number>("pty_spawn", {
-      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, projectRoot: ws.root, venv: settings.autoVenv },
+      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, projectRoot: ws.root, venv: settings.autoVenv, catchOpen: settings.catchOpen },
       onData: chan,
     });
 

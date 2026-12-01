@@ -411,6 +411,15 @@ function renderPvTabs() {
   pvTabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// Files a terminal program `open`ed (see inbox.rs): show the last, keep the rest as tabs.
+setInterval(async () => {
+  if (!settings.catchOpen) return;
+  const files = await invoke<string[]>("open_inbox_take").catch(() => [] as string[]);
+  if (!files.length) return;
+  files.slice(0, -1).forEach(rememberOpen);
+  previewOpen(files[files.length - 1]);
+}, 1000);
+
 function closePreview() {
   toggleWide(false);
   if (tabs.active) tabs.active.previewPath = null;

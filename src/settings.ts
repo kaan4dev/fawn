@@ -35,6 +35,8 @@ export interface Settings {
   remoteUntil: number;
   /** Activate the project's .venv in new terminals. */
   autoVenv: boolean;
+  /** Files that a terminal program `open`s (an agent showing you its work) appear in the preview. */
+  catchOpen: boolean;
   /** SQL data panel (⌘K › Query Data, or right-click a CSV, Excel or SQLite file). */
   dataPanel: boolean;
 }
@@ -62,6 +64,7 @@ const DEFAULTS: Settings = {
   remoteHours: 12,
   remoteUntil: 0,
   autoVenv: true,
+  catchOpen: true,
   dataPanel: false,
 };
 

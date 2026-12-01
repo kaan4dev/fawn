@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When an agent runs `open notes.md` in a Fawn terminal, the file shows in Fawn's preview instead of jumping to another app (VS Code, for one). Folders, web pages, apps and `open` with options still go to macOS. Settings › Terminal can turn this off. Applies to terminals opened after updating.
+
 ## 0.10.1
 
 - ⌘-click opens relative paths with Turkish (or any) letters and with & % = ~ # in their names, like `t&b-ortak/archive/notes.txt`.
