@@ -38,6 +38,8 @@ export interface Workspace {
   commands: string[];
   /** Database connections of the data panel (passwords are in the Keychain, never here). */
   connections: Connection[];
+  /** What is open in the preview's tabs (file paths, or panel keys like "notes:…"), oldest first. */
+  open: string[];
 }
 
 export interface Connection {
@@ -86,7 +88,7 @@ export interface Tab {
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
 
 interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null }
-interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[] }[] }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[] }[] }
 
 const THEME = {
   background: "#17181b",
@@ -298,6 +300,7 @@ export class Tabs {
         ws.expanded = new Set(s.expanded ?? []);
         ws.commands = s.commands ?? [];
         ws.connections = s.connections ?? [];
+        ws.open = (s.open ?? []).filter((k) => typeof k === "string").slice(-12);
         for (const st of s.tabs) {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
           t.previewPath = st.previewPath ?? null;
@@ -338,7 +341,7 @@ export class Tabs {
   // ---------- projects ----------
 
   addWorkspace(name: string, root: string, switchTo = true): Workspace {
-    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [] };
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [], open: [] };
     this.workspaces.push(ws);
     if (!this.activeWs) this.activeWs = ws;
     if (switchTo) this.switchWs(ws);
@@ -968,6 +971,8 @@ export class Tabs {
           expanded: [...ws.expanded],
           commands: ws.commands,
           connections: ws.connections,
+          // Panels tied to one terminal or one run do not survive a restart.
+          open: ws.open.filter((k) => !/^(queue:|new-project:)/.test(k)),
         };
       }),
     };

@@ -51,6 +51,7 @@ function showPanelChrome(key: string) {
   app.classList.remove("no-preview");
   tree.select(null);
   if (tabs.active && tabs.active.previewPath !== key) { tabs.active.previewPath = key; tabs.save(); }
+  rememberOpen(key);
   requestAnimationFrame(() => tabs.layout());
 }
 const panels = createPanels({
@@ -309,6 +310,7 @@ async function addProject() {
 async function showPreview(path: string | null) {
   if (path !== preview.path && !(await preview.confirmLeave())) return;
   app.classList.toggle("no-preview", !path);
+  if (path) rememberOpen(path);
   tree.select(path);
   if (path === preview.path) return;
   if (!path) preview.clear();
@@ -319,7 +321,10 @@ async function showPreview(path: string | null) {
   else if (path === "new-project:") panels.newProject();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
-  else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => previewOpen(saved))
+  else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => {
+    tabs.activeWs.open = tabs.activeWs.open.filter((k) => k !== "scratch:");
+    previewOpen(saved);
+  })
   else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
   else preview.show(path, tree.git.has(path));
   requestAnimationFrame(() => tabs.active?.fit.fit());
@@ -329,6 +334,7 @@ function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
   if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:)/.test(target)) {
     app.classList.remove("no-preview");
+    rememberOpen(target);
     tree.select(target);
     preview.show(target, tree.git.has(target), false, line);
     requestAnimationFrame(() => tabs.active?.fit.fit());
@@ -341,6 +347,70 @@ tabs.onFileLink = (path, line) => previewOpen(path, line);
 const openNotes = () => previewOpen("notes:" + tabs.activeWs.root);
 const scratchFile = () => previewOpen("scratch:");
 
+// ---------- preview tabs: everything opened in the preview stays one click away ----------
+const pvTabs = document.getElementById("pv-tabs")!;
+function pvLabel(k: string): string {
+  if (k === "scratch:") return "Untitled";
+  if (k.startsWith("notes:")) return "Notes";
+  if (k.startsWith("queue:")) return "Task queue";
+  if (k.startsWith("overview:")) return "Overview";
+  if (k.startsWith("git:")) return "Changes";
+  if (k.startsWith("data:")) return "Data";
+  if (k === "prompts:") return "Prompts";
+  if (k === "new-project:") return "New project";
+  if (/^https?:/.test(k)) { try { return new URL(k).host; } catch { return k; } }
+  return k.split("/").pop() || k;
+}
+function rememberOpen(key: string) {
+  const ws = tabs.activeWs;
+  if (!ws) return;
+  if (!ws.open.includes(key)) {
+    ws.open.push(key);
+    if (ws.open.length > 12) ws.open.splice(ws.open.findIndex((k) => k !== key), 1);
+    tabs.save();
+  }
+  renderPvTabs();
+}
+function closePvTab(key: string) {
+  const ws = tabs.activeWs;
+  const i = ws.open.indexOf(key);
+  if (i < 0) return;
+  ws.open.splice(i, 1);
+  if (preview.path === key || tabs.active?.previewPath === key) {
+    const next = ws.open[Math.min(i, ws.open.length - 1)];
+    if (next) previewOpen(next); else closePreview();
+  }
+  tabs.save();
+  renderPvTabs();
+}
+let pvSig = "";
+function renderPvTabs() {
+  const ws = tabs.activeWs;
+  const current = tabs.active?.previewPath ?? null;
+  const sig = JSON.stringify([ws?.id, current, ws?.open]);
+  if (sig === pvSig) return;
+  pvSig = sig;
+  pvTabs.replaceChildren(...(ws?.open ?? []).map((k) => {
+    const b = document.createElement("div");
+    b.className = "pvtab" + (k === current ? " on" : "");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(k === current));
+    b.title = /^\//.test(k) ? k : pvLabel(k);
+    const name = document.createElement("span");
+    name.textContent = pvLabel(k);
+    const x = document.createElement("button");
+    x.className = "x";
+    x.title = "Close";
+    x.innerHTML = icon("close", 10);
+    x.onclick = (e) => { e.stopPropagation(); closePvTab(k); };
+    b.append(name, x);
+    b.onclick = () => { if (k !== current) previewOpen(k); };
+    b.onauxclick = (e) => { if (e.button === 1) closePvTab(k); };
+    return b;
+  }));
+  pvTabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 function closePreview() {
   toggleWide(false);
   if (tabs.active) tabs.active.previewPath = null;
@@ -352,6 +422,7 @@ function closePreview() {
 let treeRoot = "";
 tabs.onChange = () => {
   render();
+  renderPvTabs();
   panels.refresh();
   renderCommands();
   const ws = tabs.activeWs;
@@ -476,6 +547,7 @@ for (const kind of ["claude", "codex"] as const) {
 }
 $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
+$("btn-newfile").onclick = scratchFile;
 $("btn-queue").onclick = () => panels.queue();
 $("git-row").onclick = () => panels.review();
 $("proj-name").onclick = () => panels.overview();

@@ -173,7 +173,17 @@ fn codex_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> 
         let lines: Vec<Value> = tail_lines(p, 4 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
         let kind = |v: &Value| v.get("payload").and_then(|p| p.get("type")).and_then(Value::as_str).map(str::to_string);
         turn_in(&lines, prompt,
-            |v| (kind(v).as_deref() == Some("user_message")).then(|| v.get("payload")?.get("message")?.as_str().map(str::to_string)).flatten(),
+            |v| {
+                let pl = v.get("payload")?;
+                let text = match pl.get("type")?.as_str()? {
+                    "user_message" => pl.get("message")?.as_str()?.to_string(),
+                    // Newer Codex records only the model input: a user message with input_text parts.
+                    "message" if pl.get("role")?.as_str()? == "user" => pl.get("content")?.as_array()?.iter()
+                        .find_map(|x| x.get("text").and_then(Value::as_str).map(str::to_string))?,
+                    _ => return None,
+                };
+                (!text.trim_start().starts_with('<')).then_some(text) // environment context, not a prompt
+            },
             |v| matches!(kind(v).as_deref(), Some("task_complete" | "turn_aborted")))
     })
 }

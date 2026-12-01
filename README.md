@@ -60,7 +60,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Every project has its own Claude and Codex. ⌘J switches between them.
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
-- A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight.
+- A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight. "Finished" is read from Claude's and Codex's own session files, so a question for you or a long command never counts as done.
 - When an agent finishes, Fawn lists the files that run changed.
 - Pasting an image or dropping files types their paths.
 - A prompt library (⌘;) keeps your best instructions, with `{{placeholders}}` filled in when you use them.
@@ -69,6 +69,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 
 **Files**
 - Project file tree with git markers for changed files. The preview shows exactly what changed.
+- Everything you open in the preview stays as a tab above it, per project. ⌘N (or New File, top right) starts a plain-text file; saving it asks for the name, and the extension sets the format.
 - Preview almost any file: code with search, rendered Markdown, images (including SVG and HEIC), PDFs, audio and video, RTF and older Word files, archive contents, and everything else Quick Look can show, from Keynote to fonts.
 - A spreadsheet editor that can replace Excel for everyday work: fonts, colours, borders, merged cells, number formats in ₺, $ and €, hundreds of formulas, sorting, freezing, copy and paste with Excel and Google Sheets, sum and average of the selection. Large sheets stay fast.
 - Word: faithful view, and editing for text, headings, lists and tables. Code files: edit and save with ⌘S.

@@ -51,6 +51,7 @@
           <div id="tabstrip" role="tablist" aria-label="Projects"></div>
           <button id="btn-newtab" class="tool" title="Add project folder"><i data-icon="plus"></i></button>
           <span class="bar-gap" data-tauri-drag-region></span>
+          <button id="btn-newfile" class="repo" title="New file (⌘N)"><i data-icon="newfile"></i><span>New File</span></button>
           <button id="btn-repo" class="repo hidden"><i data-icon="repo"></i><span>GitHub</span></button>
         </div>
       </main>
@@ -59,6 +60,7 @@
 
       <aside id="panel" aria-label="Preview">
         <div class="titlebar" data-tauri-drag-region></div>
+        <div id="pv-tabs" role="tablist" aria-label="Open in the preview" data-tauri-drag-region></div>
         <div id="preview-bar" data-tauri-drag-region>
           <span id="preview-name"></span>
           <div id="pv-mode" class="seg hidden" role="group" aria-label="Markdown view">
