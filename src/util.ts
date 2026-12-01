@@ -33,3 +33,14 @@ export function neuterLinks(root: ParentNode, openUrl: (url: string) => void) {
 }
 
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
+/**
+ * Write a file from one of Fawn's editors. The preview follows files changed by others;
+ * these events tell it this write is Fawn's own, so it does not reload under the user.
+ */
+export async function writeOwn(path: string, data: Uint8Array): Promise<string> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  window.dispatchEvent(new CustomEvent("fawn:writing", { detail: path }));
+  try { return await invoke<string>("write_bytes", data, { headers: { "x-path": encodeURIComponent(path) } }); }
+  finally { window.dispatchEvent(new CustomEvent("fawn:wrote", { detail: path })); }
+}

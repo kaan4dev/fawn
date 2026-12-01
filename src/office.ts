@@ -4,7 +4,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { ask, message } from "@tauri-apps/plugin-dialog";
-import { safeHtml, neuterLinks } from "./util";
+import { safeHtml, neuterLinks, writeOwn } from "./util";
 
 const openUrl = (url: string) => invoke("open_url", { url });
 
@@ -17,7 +17,7 @@ export async function readBytes(path: string): Promise<ArrayBuffer> {
 
 export async function writeBytes(path: string, data: ArrayBuffer | Uint8Array): Promise<string> {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-  return invoke<string>("write_bytes", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+  return writeOwn(path, bytes);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
@@ -37,8 +37,8 @@ function toolbar(host: HTMLElement) {
   host.appendChild(bar);
   return {
     bar, status, save,
-    dirty() { save.disabled = false; status.textContent = "Edited"; },
-    clean(msg: string) { save.disabled = true; status.textContent = msg; },
+    dirty() { save.disabled = false; status.textContent = "Edited"; host.dataset.unsaved = "1"; },
+    clean(msg: string) { save.disabled = true; status.textContent = msg; delete host.dataset.unsaved; },
   };
 }
 

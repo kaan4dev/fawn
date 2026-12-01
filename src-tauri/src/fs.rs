@@ -94,6 +94,18 @@ pub fn paths_exist(paths: Vec<String>) -> Vec<u8> {
     }).collect()
 }
 
+/// Modification time and size of a file, so the preview can notice when something else changes it.
+#[tauri::command]
+pub fn file_stamp(path: String) -> String {
+    match std::fs::metadata(&path) {
+        Ok(m) => {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            format!("{t}:{}", m.len())
+        }
+        Err(_) => String::new(),
+    }
+}
+
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Raw file bytes for the spreadsheet and document editors.

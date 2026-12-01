@@ -2,6 +2,7 @@
  * PDF page tools: rotate, delete, extract, merge. pdf-lib is loaded only when one is used.
  * Every change keeps the original in Fawn's backups (write_bytes does that).
  */
+import { writeOwn } from "./util";
 import { invoke } from "@tauri-apps/api/core";
 import { open as pickFile, message } from "@tauri-apps/plugin-dialog";
 
@@ -28,7 +29,7 @@ async function load(path: string) {
 }
 
 async function write(path: string, data: Uint8Array) {
-  await invoke("write_bytes", data, { headers: { "x-path": encodeURIComponent(path) } });
+  await writeOwn(path, data);
 }
 
 export async function pageCount(path: string) { return (await load(path)).getPageCount(); }

@@ -119,6 +119,7 @@ pub fn run() {
             fs::list_files,
             fs::open_url,
             fs::paths_exist,
+            fs::file_stamp,
             fs::read_bytes,
             fs::write_bytes,
             fs::read_note,

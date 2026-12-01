@@ -6,7 +6,7 @@ import { languages } from "@codemirror/language-data";
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
 import { marked } from "marked";
-import { humanSize, safeHtml, neuterLinks } from "./util";
+import { humanSize, safeHtml, neuterLinks, writeOwn } from "./util";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { history, historyKeymap, defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput } from "@codemirror/language";
@@ -110,6 +110,40 @@ export class Preview {
       this.mode = b.dataset.mode as typeof this.mode;
       this.show(this.path, this.changed, true);
     });
+  }
+
+  /** Follow the open file: when something else (an agent, git) changes it, show the new version. */
+  private stamp = "";
+  private stampPath = "";
+  private watching = false;
+  private watch() {
+    if (this.watching) return;
+    this.watching = true;
+    addEventListener("fawn:writing", (e) => { if ((e as CustomEvent).detail === this.stampPath) this.stampPath = ""; });
+    addEventListener("fawn:wrote", (e) => { const p = (e as CustomEvent).detail; if (p === this.path) void this.takeStamp(p); });
+    setInterval(() => void this.checkStamp(), 1500);
+  }
+  private async checkStamp() {
+    const path = this.path;
+    if (document.hidden || !path || !path.startsWith("/") || path !== this.stampPath) return;
+    const s = await invoke<string>("file_stamp", { path }).catch(() => "");
+    if (path !== this.path || path !== this.stampPath || !s || s === this.stamp) return;
+    this.stamp = s;
+    // Never throw away the user's own unsaved edits; the next save simply overwrites.
+    if (this.editedPath || this.body.querySelector("[data-unsaved]")) return;
+    const scroller = this.view?.scrollDOM ?? this.body;
+    const top = scroller.scrollTop;
+    const sel = this.view?.state.selection.main.head ?? -1;
+    await this.show(path, this.changed, true);
+    if (path !== this.path) return;
+    const after = this.view?.scrollDOM ?? this.body;
+    after.scrollTop = top;
+    if (this.view && sel >= 0) this.view.dispatch({ selection: { anchor: Math.min(sel, this.view.state.doc.length) } });
+    requestAnimationFrame(() => { after.scrollTop = top; });
+  }
+  private async takeStamp(path: string) {
+    this.stampPath = path;
+    this.stamp = path.startsWith("/") ? await invoke<string>("file_stamp", { path }).catch(() => "") : "";
   }
 
   clear() {
@@ -328,6 +362,8 @@ export class Preview {
     this.changed = changed;
     if (this.mode === "changes" && !changed) this.mode = "default";
     this.path = path;
+    this.watch();
+    void this.takeStamp(path);
     this.nameEl.textContent = name;
     this.nameEl.title = path;
     this.nameEl.classList.remove("none");
@@ -534,8 +570,7 @@ export class Preview {
   private async saveCode() {
     if (!this.view || !this.editedPath) return;
     const path = this.editedPath;
-    const bytes = new TextEncoder().encode(this.view.state.doc.toString());
-    await invoke("write_bytes", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+    await writeOwn(path, new TextEncoder().encode(this.view.state.doc.toString()));
     this.editedPath = null;
     this.nameEl.textContent = path.split("/").pop() ?? path;
     this.nameEl.classList.remove("edited");

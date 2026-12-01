@@ -11,6 +11,7 @@ import { Menu } from "@tauri-apps/api/menu";
 import { parseCsv, toCsv, colName } from "./sheet";
 import { fixFormat, parseRef, parseNumber, shiftFormula } from "./gridlib";
 import { styleCss } from "./gridstyle";
+import { writeOwn } from "./util";
 export { parseNumber, shiftFormula } from "./gridlib";
 
 type WS = ExcelJS.Worksheet;
@@ -379,6 +380,7 @@ class Grid {
     const left = el("span", "grid-stat", parts.join("     "));
     const right = el("span", "grid-saved", this.dirty ? "Edited, not saved (⌘S)" : this.isCsv ? "CSV" : "Saved");
     this.status.append(left, right);
+    if (this.dirty) this.host.dataset.unsaved = "1"; else delete this.host.dataset.unsaved;
   }
 
   private drawTabs() {
@@ -1088,7 +1090,7 @@ class Grid {
         this.wb.calcProperties = { ...(this.wb.calcProperties ?? {}), fullCalcOnLoad: true } as any;
         out = new Uint8Array(await this.wb.xlsx.writeBuffer());
       }
-      await invoke<string>("write_bytes", out, { headers: { "x-path": encodeURIComponent(this.path) } });
+      await writeOwn(this.path, out);
       this.dirty = false;
       this.drawStatus();
       this.syncToolbar();
