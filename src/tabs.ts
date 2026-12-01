@@ -546,13 +546,6 @@ export class Tabs {
     }
   }
 
-  /** Let the user select part of the screen and hand the picture to the current terminal. */
-  async screenshotTo(t: Tab | null = this.active) {
-    if (!t) return;
-    const path = await invoke<string | null>("screenshot").catch(() => null);
-    if (path) { invoke("pty_write", { id: t.ptyId, data: quotePath(path) + " " }); t.term.focus(); }
-  }
-
   /** Start (or resume) a tab's queue: sends the next prompt now if the agent is idle. */
   startQueue(t: Tab) {
     const q = t.queue;
@@ -961,7 +954,6 @@ export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
   if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue
-  if (e.metaKey && e.shiftKey && e.code === "Digit2") return true; // screenshot to the agent
   if (e.metaKey && e.key === ";") return true; // prompt library
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");

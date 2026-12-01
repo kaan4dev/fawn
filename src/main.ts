@@ -116,7 +116,6 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       { text: "Notes", action: () => { tabs.switchWs(w); openNotes(); } },
       { text: "Overview", action: () => { tabs.switchWs(w); panels.overview(w); } },
       { text: "Review Changes", action: () => { tabs.switchWs(w); panels.review(w); } },
-      { text: "Past Conversations…", action: () => pickSession(null, w, tabs) },
       null,
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameWs(w, v)) },
       { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: w.root }) },
@@ -477,11 +476,9 @@ for (const kind of ["claude", "codex"] as const) {
 }
 $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
-$("btn-shot").onclick = () => void tabs.screenshotTo();
 $("btn-queue").onclick = () => panels.queue();
 $("git-row").onclick = () => panels.review();
 $("proj-name").onclick = () => panels.overview();
-$("btn-history").onclick = () => pickSession(null, tabs.activeWs, tabs);
 $("proj-path").onclick = () => invoke("reveal_in_finder", { path: tabs.activeWs.root });
 $("btn-hidden").onclick = async () => {
   await tree.setHidden(!tree.hidden);
@@ -655,7 +652,6 @@ addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (e.ctrlKey && e.key === "Tab") return tabs.cycle(e.shiftKey);
   if (e.key === "Enter") return askBothPrompt();
-  if (e.shiftKey && e.code === "Digit2") return void tabs.screenshotTo();
   if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
     const cmd = tabs.activeWs.commands[Number(e.code.slice(5)) - 1];
     return void (cmd && tabs.send(cmd));
@@ -711,12 +707,10 @@ function commands(): Cmd[] {
     { label: "Claude: Continue Last Session", run: agent("claude", "continue") },
     { label: "Codex: New Session", run: agent("codex", "new") },
     { label: "Codex: Continue Last Session", run: agent("codex", "continue") },
-    { label: "Past Conversations…", run: () => void pickSession(null, ws, tabs) },
     { label: "Ask Claude and Codex Together…", keys: "⌘⇧Enter", run: () => askBothPrompt() },
     { label: "Prompt Library…", keys: "⌘;", when: () => settings.promptLibrary, run: () => void panels.prompts() },
     { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },
     { label: "Task Queue", keys: "⌘⇧L", run: () => panels.queue() },
-    { label: "Screenshot to the Agent", keys: "⌘⇧2", run: () => void tabs.screenshotTo() },
     { label: "Save Quick Command…", run: () => saveCommandPrompt() },
     ...ws.commands.map((c, i) => ({ label: `Send ${c}`, keys: i < 9 ? `⌥⌘${i + 1}` : undefined, run: () => tabs.send(c) })),
     { label: "Project Overview", run: () => panels.overview() },

@@ -18,7 +18,7 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 │ servers.rs  listening ports (lsof)   sessions.rs  past AI chats    │
 │ convert.rs  sips / textutil          lib.rs  menu, plugins         │
 │ secrets.rs  Keychain (database passwords)  search.rs  ⌘⇧F          │
-│ attach.rs  clipboard, screenshots                                   │
+│ attach.rs  clipboard, pasted images                                 │
 │ newproject.rs  wizard  remote/  phone control server + phone page  │
 │ data.rs  SQL (sqlite3, ClickHouse HTTP, PostgreSQL)  venv.rs  .venv │
 └────────────────────────────────────────────────────────────────────┘

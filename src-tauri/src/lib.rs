@@ -130,7 +130,6 @@ pub fn run() {
             attach::export_path,
             attach::clipboard_write,
             attach::clipboard_image,
-            attach::screenshot,
             attach::files_changed_since,
             attach::send_imessage,
             newproject::project_create,

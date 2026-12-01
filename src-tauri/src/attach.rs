@@ -1,11 +1,11 @@
-//! Clipboard, screenshots and other things handed to an agent as a file path, plus iMessage
+//! Clipboard images and other things handed to an agent as a file path, plus iMessage
 //! notifications. Everything uses tools macOS already has (pbcopy, screencapture, osascript).
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use tauri::Manager;
 
-/// Where screenshots and pasted images are kept, pruned after a week.
+/// Where pasted images are kept, pruned after a week.
 fn attachments(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("attachments");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -72,17 +72,6 @@ pub async fn clipboard_image(app: tauri::AppHandle) -> Result<String, String> {
 end run"#;
         let ok = Command::new("/usr/bin/osascript").arg("-e").arg(script).arg("--").arg(&path).output().map(|o| o.status.success()).unwrap_or(false);
         if ok && path.exists() { Ok(path.to_string_lossy().into_owned()) } else { Err("There is no image on the clipboard.".into()) }
-    }).await.map_err(|e| e.to_string())?
-}
-
-/// Let the user drag out a part of the screen (macOS's own tool). None if they cancel.
-#[tauri::command]
-pub async fn screenshot(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let dir = attachments(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = dir.join(format!("screenshot-{}.png", stamp()));
-        Command::new("/usr/sbin/screencapture").args(["-i", "-x"]).arg(&path).status().map_err(|e| e.to_string())?;
-        Ok(path.exists().then(|| path.to_string_lossy().into_owned()))
     }).await.map_err(|e| e.to_string())?
 }
 

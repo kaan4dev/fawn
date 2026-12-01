@@ -62,7 +62,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
 - A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight.
 - When an agent finishes, Fawn lists the files that run changed.
-- ⌘⇧2 hands the agent a screenshot of part of the screen; pasting an image or dropping files types their paths.
+- Pasting an image or dropping files types their paths.
 - A prompt library (⌘;) keeps your best instructions, with `{{placeholders}}` filled in when you use them.
 - A running agent breathes; a finished one turns amber in the sidebar and the project tabs. In the background, you get a notification.
 - Both start without permission prompts by default. Turn that off per agent in Settings.
@@ -103,7 +103,6 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘⇧G | Review changes |
 | ⌘; | Prompt library |
 | ⌘⇧L | Task queue |
-| ⌘⇧2 | Screenshot to the agent |
 | ⌘O | Find a file |
 | ⌘F | Find in terminal |
 | ⌘N | New file (plain text; the name you save it under sets the format) |
