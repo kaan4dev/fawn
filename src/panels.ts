@@ -1,5 +1,5 @@
 /**
- * Panels shown in the preview: project overview, git review, secrets, the prompt library,
+ * Panels shown in the preview: project overview, git review, the prompt library,
  * and search everywhere (⌘⇧F). Kept out of main.ts; everything they need comes in `deps`.
  */
 import { invoke } from "@tauri-apps/api/core";
@@ -7,6 +7,7 @@ import { ask, message, open as pickFile } from "@tauri-apps/plugin-dialog";
 import { Tabs, Workspace, Tab, pretty, tilde } from "./tabs";
 import * as palette from "./palette";
 import { settings } from "./settings";
+import { icon } from "./icons";
 import { parsePrompts, fillPrompt, promptVars, openTasks } from "./promptlib";
 
 interface Deps {
@@ -199,71 +200,6 @@ export function createPanels(d: Deps) {
     catch (e) { message(String(e), { title: "Push failed", kind: "error" }); }
   }
 
-  // ------------------------------------------------------------------ secrets
-
-  function secrets(ws: Workspace = tabs.activeWs) {
-    d.showCustom(`secrets:${ws.root}`, `Secrets for ${ws.name}`, "Stored in the macOS Keychain", (host) => {
-      host.classList.add("secrets");
-      host.appendChild(el("p", "odim",
-        "Each secret becomes an environment variable in this project's new terminals, so scripts and agents can use $NAME without the value ever being written in a file or shown in chat. Values are kept in the macOS Keychain and masked if they appear on screen."));
-      const list = el("div", "slist");
-      const draw = () => {
-        list.replaceChildren(...ws.secrets.map((name) => {
-          const row = el("div", "orow");
-          row.append(el("span", "otext mono", name), el("span", "odim", "••••••••"));
-          row.append(button("Copy", async () => {
-            try { await invoke("secret_copy", { root: ws.root, name }); flash(row, "Copied. The clipboard clears in 45 seconds."); }
-            catch (e) { message(String(e), { title: "Secrets", kind: "error" }); }
-          }, "quiet"));
-          row.append(button("Remove", async () => {
-            if (!(await ask(`Remove ${name} from the Keychain?`, { title: "Remove secret?", kind: "warning", okLabel: "Remove", cancelLabel: "Cancel" }))) return;
-            await invoke("secret_delete", { root: ws.root, name }).catch(() => {});
-            ws.secrets = ws.secrets.filter((n) => n !== name);
-            tabs.save(); draw();
-          }, "quiet"));
-          return row;
-        }));
-        if (!ws.secrets.length) list.appendChild(el("p", "odim", "No secrets yet."));
-      };
-      const form = el("form", "sform");
-      const name = el("input"); name.placeholder = "NAME, e.g. DB_PASSWORD"; name.spellcheck = false; name.autocomplete = "off";
-      const value = el("input"); value.type = "password"; value.placeholder = "Value"; value.autocomplete = "off";
-      const add = el("button", "pbtn primary", "Save to Keychain"); add.type = "submit";
-      form.append(name, value, add);
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        const n = name.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-        try {
-          await invoke("secret_set", { root: ws.root, name: n, value: value.value });
-          if (!ws.secrets.includes(n)) ws.secrets.push(n);
-          tabs.save(); name.value = ""; value.value = ""; draw(); restartHint();
-        } catch (err) { message(String(err), { title: "Secrets", kind: "error" }); }
-      };
-      const imp = button("Import from a file…", async () => {
-        const f = await pickFile({ title: "Import NAME=value lines (.env, credentials.md…)", defaultPath: ws.root });
-        if (typeof f !== "string") return;
-        try {
-          const names = await invoke<string[]>("secret_import", { root: ws.root, path: f });
-          ws.secrets = [...new Set([...ws.secrets, ...names])];
-          tabs.save(); draw(); restartHint();
-          const del = await ask(`Imported ${names.length} secret${names.length === 1 ? "" : "s"}: ${names.join(", ")}.\n\nThe values are now in the Keychain. Move ${f.split("/").pop()} to the Trash so they are not also lying in the project?`,
-            { title: "Imported", okLabel: "Move to Trash", cancelLabel: "Keep File" });
-          if (del) await invoke("git_discard", { root: ws.root, path: f, untracked: true }).catch((e) => message(String(e), { title: "Secrets", kind: "error" }));
-        } catch (err) { message(String(err), { title: "Import failed", kind: "error" }); }
-      }, "quiet");
-      const hint = el("p", "odim shint");
-      const restartHint = () => { hint.textContent = "New terminals in this project get the change. Open a new terminal (⌘T) to use it now."; };
-      host.append(form, imp, list, hint);
-      draw();
-    });
-  }
-
-  function flash(row: HTMLElement, text: string) {
-    const n = el("span", "oflash", text);
-    row.appendChild(n);
-    setTimeout(() => n.remove(), 3000);
-  }
-
   // ------------------------------------------------------------------ prompt library (⌘;)
 
   const SEED = `# Prompts
@@ -398,40 +334,94 @@ Write tests for {{what}}. Use the test setup the project already has and run the
 
   function queue(t: Tab | null = tabs.active) {
     if (!t) return;
-    d.showCustom(`queue:${t.key}`, `Task queue for ${tabs.title(t)}`, "Each task is sent when the agent finishes the previous one", (host) => {
+    d.showCustom(`queue:${t.key}`, `Task queue`, "Each task is sent when the agent finishes the previous one", (host) => {
       host.classList.add("queue");
+      // The composer survives redraws so typing is never interrupted by progress updates.
+      const composer = el("div", "qcompose");
+      const input = el("textarea");
+      input.rows = 2;
+      input.placeholder = "Describe the next task";
+      input.setAttribute("aria-label", "New task");
+      const addBtn = button("Add", () => addTask(), "primary");
+      composer.append(input, addBtn);
+      const keys = el("p", "qkeys", "Enter adds the task. ⇧Enter starts a new line.");
+      const addTask = () => {
+        const text = input.value.trim();
+        if (!text) return;
+        if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(text);
+        else t.queue = { items: [text], done: 0, running: false };
+        input.value = "";
+        tabs.save(); draw(); input.focus();
+      };
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addTask(); }
+      });
+      input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; });
+
+      const body = el("div", "qbody");
+      host.append(body, composer, keys);
+
       const draw = () => {
-        host.replaceChildren();
-        host.appendChild(el("p", "odim", "Write the tasks below, separated by an empty line. Fawn sends the first one, waits until the agent has finished, then sends the next. Leave it running overnight and read the results in the morning."));
         const q = t.queue;
-        if (q?.items.length) {
-          const ol = el("ol", "qlist");
-          q.items.forEach((item, i) => {
-            const li = el("li", i < q.done ? "done" : i === q.done && q.running ? "now" : "", item);
-            ol.appendChild(li);
-          });
-          host.appendChild(ol);
-          const status = q.done >= q.items.length ? "All tasks are done." : q.running ? `Working on task ${q.done + 1} of ${q.items.length}.` : `Paused before task ${q.done + 1} of ${q.items.length}.`;
-          host.appendChild(el("p", "qstatus", status));
-          const row = el("div", "ractions");
-          if (q.running) row.appendChild(button("Pause", () => { q.running = false; tabs.save(); draw(); }));
-          else if (q.done < q.items.length) row.appendChild(button(q.done ? "Resume" : "Start", () => { tabs.startQueue(t); draw(); }, "primary"));
-          row.appendChild(button("Clear", () => { t.queue = null; tabs.save(); draw(); }, "quiet"));
-          host.appendChild(row);
+        const total = q?.items.length ?? 0;
+        const done = Math.min(q?.done ?? 0, total);
+        body.replaceChildren();
+
+        // Status line and the one action that matters now.
+        const head = el("div", "qhead");
+        const state = !total ? "empty" : done >= total ? "done" : q!.running ? "running" : done ? "paused" : "ready";
+        const label = { empty: "No tasks yet", ready: `${total} task${total === 1 ? "" : "s"} ready`, running: `Working on ${done + 1} of ${total}`, paused: `Paused before ${done + 1} of ${total}`, done: `All ${total} done` }[state];
+        const pill = el("span", `qpill ${state}`);
+        pill.append(el("span", "qdot"), el("span", "", label));
+        head.appendChild(pill);
+        head.appendChild(el("span", "qagent", `${tabs.title(t)} in ${t.ws.name}`));
+        const act = el("div", "qact");
+        if (state === "running") act.appendChild(button("Pause", () => { q!.running = false; tabs.save(); draw(); }));
+        if (state === "ready" || state === "paused") act.appendChild(button(state === "ready" ? "Start" : "Resume", () => { tabs.startQueue(t); draw(); }, "primary"));
+        if (total) act.appendChild(button(state === "done" ? "Clear" : "Clear All", async () => {
+          if (state !== "done" && !(await ask("Remove every task from this queue?", { title: "Clear queue?", okLabel: "Clear", cancelLabel: "Cancel" }))) return;
+          t.queue = null; tabs.save(); draw();
+        }, "quiet"));
+        head.appendChild(act);
+        body.appendChild(head);
+
+        if (!total) {
+          const empty = el("div", "qempty");
+          empty.append(
+            el("p", "qlead", "Line up work for this agent."),
+            el("p", "odim", "Add tasks below and press Start. Fawn sends the first, waits until the agent is done, then sends the next, so you can leave a list running and come back to the results."),
+          );
+          body.appendChild(empty);
+          return;
         }
-        const area = el("textarea", "rmsg qinput");
-        area.rows = 8;
-        area.placeholder = "Add the failing tests for the ETL\n\nRun the dry run and fix what it reports\n\nUpdate history.md with what changed";
-        const add = button(q?.items.length ? "Add to Queue" : "Create Queue", () => {
-          const items = area.value.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-          if (!items.length) return;
-          if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(...items);
-          else t.queue = { items, done: 0, running: false };
-          tabs.save(); draw();
-        }, q?.items.length ? "" : "primary");
-        host.append(area, add);
+        if (total) {
+          const bar = el("div", "qbar");
+          const fill = el("span");
+          fill.style.width = `${(done / total) * 100}%`;
+          bar.appendChild(fill);
+          body.appendChild(bar);
+        }
+        const list = el("ol", "qlist");
+        q!.items.forEach((item, i) => {
+          const st = i < done ? "done" : i === done && q!.running ? "now" : "next";
+          const li = el("li", st);
+          const num = el("span", "qnum", st === "done" ? "✓" : String(i + 1));
+          const text = el("span", "qtext", item);
+          li.append(num, text);
+          if (st === "now") li.appendChild(el("span", "qtag", "Working"));
+          if (st === "next") {
+            const rm = el("button", "qrm");
+            rm.title = "Remove this task";
+            rm.innerHTML = icon("close", 12);
+            rm.onclick = () => { q!.items.splice(i, 1); if (!q!.items.length) t.queue = null; tabs.save(); draw(); };
+            li.appendChild(rm);
+          }
+          list.appendChild(li);
+        });
+        body.appendChild(list);
       };
       draw();
+      input.focus();
       redrawQueue = () => { if (host.isConnected) draw(); else redrawQueue = null; };
     });
   }
@@ -489,7 +479,6 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           d.addProject(root);
           const ws = tabs.activeWs;
           if (claude.checked) await tabs.goAI("claude", true, ws, "new");
-          secrets(ws);
         } catch (err) {
           out.textContent = String(err);
           const made = String(err).match(/Created: (.+)$/);
@@ -514,5 +503,5 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
-  return { overview, review, secrets, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data };
+  return { overview, review, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data };
 }

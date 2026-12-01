@@ -529,14 +529,42 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 #launchers .tools .tool { width: 30px; height: 26px; }
 .term-row.queued .tkey { color: var(--signal); }
 
-/* task queue */
-.queue .qlist { margin: 10px 0; padding-left: 22px; line-height: 1.6; }
-.queue .qlist li { white-space: pre-wrap; padding: 3px 0; color: var(--muted); }
-.queue .qlist li.done { color: var(--faint); text-decoration: line-through; }
-.queue .qlist li.now { color: var(--text); font-weight: 500; }
-.queue .qlist li.now::marker { color: var(--signal); }
-.queue .qstatus { color: var(--signal); font-size: 12px; }
-.queue .qinput { margin: 12px 0 8px; }
+/* ---------- task queue ---------- */
+.queue { display: flex; flex-direction: column; padding: 0 !important; }
+.queue .qbody { flex: 1; overflow: auto; padding: 18px 22px 8px; }
+.queue .qhead { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.queue .qpill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 14px; background: rgba(255,255,255,.05); font-size: 12px; font-weight: 600; color: var(--muted); flex: none; }
+.queue .qpill .qdot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.queue .qpill.running { color: var(--text); }
+.queue .qpill.running .qdot { background: var(--signal); box-shadow: 0 0 0 3px rgba(245,185,74,.18); animation: breathe 1.4s ease-in-out infinite; }
+.queue .qpill.done .qdot { background: #a9c98a; }
+.queue .qpill.paused .qdot { background: var(--muted); }
+.queue .qagent { flex: 1; min-width: 0; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue .qact { display: flex; gap: 6px; flex: none; }
+.queue .qbar { height: 3px; border-radius: 2px; background: rgba(255,255,255,.06); margin-bottom: 16px; overflow: hidden; }
+.queue .qbar span { display: block; height: 100%; background: var(--signal); border-radius: 2px; transition: width .3s; }
+.queue .qlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.queue .qlist li { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; background: rgba(255,255,255,.035); box-shadow: inset 0 0 0 1px var(--hair); }
+.queue .qlist li.now { background: rgba(245,185,74,.07); box-shadow: inset 0 0 0 1px rgba(245,185,74,.35); }
+.queue .qlist li.done { background: none; box-shadow: none; }
+.queue .qnum { width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center; font: 600 11px var(--sans); color: var(--muted); background: rgba(255,255,255,.07); margin-top: -1px; }
+.queue .qlist li.now .qnum { background: var(--signal); color: #1b1b1d; }
+.queue .qlist li.done .qnum { background: none; color: #a9c98a; }
+.queue .qtext { flex: 1; min-width: 0; white-space: pre-wrap; line-height: 1.45; font-size: 13px; color: var(--text); }
+.queue .qlist li.done .qtext { color: var(--faint); text-decoration: line-through; text-decoration-color: rgba(255,255,255,.15); }
+.queue .qtag { font-size: 11px; font-weight: 600; color: var(--signal); flex: none; margin-top: 2px; }
+.queue .qrm { visibility: hidden; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--faint); flex: none; }
+.queue .qlist li:hover .qrm { visibility: visible; }
+.queue .qrm:hover { background: var(--select); color: var(--text); }
+.queue .qempty { padding: 28px 4px 8px; max-width: 46ch; }
+.queue .qlead { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: var(--text); }
+.queue .qcompose { display: flex; gap: 8px; align-items: flex-end; margin: 0 22px; padding: 8px; border-radius: 12px; background: var(--ink); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+.queue .qcompose:focus-within { box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); }
+.queue .qcompose textarea { flex: 1; resize: none; border: 0; outline: none; background: transparent; color: var(--text); font: 13px/1.45 var(--sans); padding: 4px 6px; min-height: 40px; max-height: 200px; }
+.queue .qcompose textarea::placeholder { color: var(--faint); }
+.queue .qcompose .pbtn { align-self: flex-end; }
+.queue .qkeys { margin: 6px 24px 16px; font-size: 11px; color: var(--faint); }
+@media (prefers-reduced-motion: reduce) { .queue .qpill.running .qdot { animation: none; } .queue .qbar span { transition: none; } }
 
 /* new project wizard */
 .wizard .wform { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }

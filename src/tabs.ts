@@ -27,9 +27,7 @@ export interface Workspace {
   pair: [Tab, Tab] | null;
   /** Commands saved for this project, run with one click. */
   commands: string[];
-  /** Names of this project's secrets; the values live only in the macOS Keychain. */
-  secrets: string[];
-  /** Database connections of the data panel (no passwords: those are secret names). */
+  /** Database connections of the data panel (passwords are in the Keychain, never here). */
   connections: Connection[];
 }
 
@@ -40,7 +38,7 @@ export interface Connection {
   host?: string; port?: number; // PostgreSQL
   database?: string;
   user: string;
-  secret?: string;              // name of the project secret holding the password
+  secret?: string;              // Keychain item holding the password
   tls?: boolean;
 }
 
@@ -79,7 +77,7 @@ export interface Tab {
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
 
 interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null }
-interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; secrets?: string[]; connections?: Connection[] }[] }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[] }[] }
 
 const THEME = {
   background: "#17181b",
@@ -290,7 +288,6 @@ export class Tabs {
         const ws = this.addWorkspace(s.name === "Genel" ? "Home" : s.name, s.root, false);
         ws.expanded = new Set(s.expanded ?? []);
         ws.commands = s.commands ?? [];
-        ws.secrets = s.secrets ?? [];
         ws.connections = s.connections ?? [];
         for (const st of s.tabs) {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
@@ -332,7 +329,7 @@ export class Tabs {
   // ---------- projects ----------
 
   addWorkspace(name: string, root: string, switchTo = true): Workspace {
-    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], secrets: [], connections: [] };
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [] };
     this.workspaces.push(ws);
     if (!this.activeWs) this.activeWs = ws;
     if (switchTo) this.switchWs(ws);
@@ -417,7 +414,7 @@ export class Tabs {
       if (m) { const u = m[m.length - 1].replace(/[).,;]+$/, "").replace("0.0.0.0", "localhost"); if (u !== tab.url) { tab.url = u; this.onChange(); } }
     };
     tab.ptyId = await invoke<number>("pty_spawn", {
-      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, secrets: ws.secrets, secretRoot: ws.root, venv: settings.autoVenv },
+      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, projectRoot: ws.root, venv: settings.autoVenv },
       onData: chan,
     });
 
@@ -921,7 +918,6 @@ export class Tabs {
           tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue })),
           expanded: [...ws.expanded],
           commands: ws.commands,
-          secrets: ws.secrets,
           connections: ws.connections,
         };
       }),

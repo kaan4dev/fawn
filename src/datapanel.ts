@@ -123,19 +123,25 @@ export function buildDataPanel(host: HTMLElement, ws: Workspace, tabs: Tabs, ope
     const addr = f("Address", Object.assign(el("input"), { placeholder: "https://host:8443", spellcheck: false })) as HTMLInputElement;
     const db = f("Database name", Object.assign(el("input"), { placeholder: "default", spellcheck: false })) as HTMLInputElement;
     const user = f("User", Object.assign(el("input"), { placeholder: "default", spellcheck: false })) as HTMLInputElement;
-    const secret = f("Password", el("select")) as HTMLSelectElement;
-    secret.append(Object.assign(el("option", "", "No password"), { value: "" }), ...ws.secrets.map((s) => Object.assign(el("option", "", `Secret ${s}`), { value: s })));
-    form.appendChild(el("p", "odim", "Passwords are taken from this project's Secrets (Keychain). Add one there first, like CH_PASSWORD."));
+    const password = f("Password", Object.assign(el("input"), { type: "password", autocomplete: "off", placeholder: "Kept in the macOS Keychain" })) as HTMLInputElement;
     const tls = el("label", "wcheck"); const tlsBox = el("input"); tlsBox.type = "checkbox"; tlsBox.checked = true; tls.append(tlsBox, el("span", "", "Encrypted connection (TLS)"));
     form.appendChild(tls);
     kind.onchange = () => { addr.placeholder = kind.value === "clickhouse" ? "https://host:8443" : "host or host:5432"; tls.classList.toggle("hidden", kind.value === "clickhouse"); };
     kind.onchange(new Event("change"));
     const save = el("button", "pbtn primary", "Save Connection");
-    save.onclick = () => {
+    save.onclick = async () => {
       if (!name.value.trim() || !addr.value.trim() || !user.value.trim()) return message("Name, address and user are needed.", { title: "Connection" });
+      // The password goes straight to the Keychain; the connection only remembers the item's name.
+      let secret: string | undefined;
+      if (password.value) {
+        secret = `FAWN_DB_${Date.now()}`;
+        try { await invoke("secret_set", { root: ws.root, name: secret, value: password.value }); }
+        catch (e) { return message(String(e), { title: "Connection" }); }
+        password.value = "";
+      }
       const c: Connection = kind.value === "clickhouse"
-        ? { name: name.value.trim(), kind: "clickhouse", url: addr.value.trim(), database: db.value.trim() || undefined, user: user.value.trim(), secret: secret.value || undefined }
-        : { name: name.value.trim(), kind: "postgres", host: addr.value.trim().split(":")[0], port: Number(addr.value.split(":")[1]) || 5432, database: db.value.trim() || "postgres", user: user.value.trim(), secret: secret.value || undefined, tls: tlsBox.checked };
+        ? { name: name.value.trim(), kind: "clickhouse", url: addr.value.trim(), database: db.value.trim() || undefined, user: user.value.trim(), secret }
+        : { name: name.value.trim(), kind: "postgres", host: addr.value.trim().split(":")[0], port: Number(addr.value.split(":")[1]) || 5432, database: db.value.trim() || "postgres", user: user.value.trim(), secret, tls: tlsBox.checked };
       ws.connections.push(c);
       tabs.save();
       form.classList.add("hidden");

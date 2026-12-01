@@ -17,7 +17,8 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 │ git.rs  status, diff, remote web URL                               │
 │ servers.rs  listening ports (lsof)   sessions.rs  past AI chats    │
 │ convert.rs  sips / textutil          lib.rs  menu, plugins         │
-│ secrets.rs  Keychain   search.rs  ⌘⇧F   attach.rs  clipboard, shots │
+│ secrets.rs  Keychain (database passwords)  search.rs  ⌘⇧F          │
+│ attach.rs  clipboard, screenshots                                   │
 │ newproject.rs  wizard  remote/  phone control server + phone page  │
 │ data.rs  SQL (sqlite3, ClickHouse HTTP, PostgreSQL)  venv.rs  .venv │
 └────────────────────────────────────────────────────────────────────┘
@@ -39,7 +40,7 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `gridstyle.ts` | Workbook cell style to CSS conversion, tested separately from the virtualized grid. |
 | `pdftools.ts` | PDF page tools on pdf-lib: rotate, delete, extract, merge. |
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
-| `panels.ts` | Project overview, git review, secrets, prompt library and search everywhere, rendered into the preview. |
+| `panels.ts` | Project overview, git review, task queue, new project, prompt library and search everywhere, rendered into the preview. |
 | `promptlib.ts` | Pure helpers for prompts and note tasks. Unit tested. |
 | `datapanel.ts` | The optional SQL panel, loaded only when opened. |
 | `phonelib.ts` | Pure helpers for phone control (spotting an agent's permission question). Unit tested. |
@@ -62,7 +63,7 @@ Terminal output goes through a Tauri `Channel<String>`. The reader thread decode
 | Projects, terminals, open folders, saved commands | `localStorage` key `fawn.state.v2` |
 | Preferences | `localStorage` key `fawn.settings.v1` |
 | Skip-permission choice per agent | `localStorage` keys `fawn.yolo.claude`, `fawn.yolo.codex` |
-| Secret values | macOS Keychain, service `Fawn: <project folder>`; only the names are in `fawn.state.v2` |
+| Database passwords (data panel) | macOS Keychain, service `Fawn: <project folder>`; connections only keep the item name |
 | Prompt library | `~/Library/Application Support/dev.kaan4.fawn/state/prompts.json` (Markdown text) |
 | Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` (optionally mirrored to Apple Notes via `notes.rs`) |
 | Terminal scrollback for session restore | `~/Library/Application Support/dev.kaan4.fawn/state/scrollback.json` |
@@ -86,7 +87,7 @@ The main webview is trusted app code with access to registered Tauri commands; F
 - `open_url` accepts only http(s); `open_external` only existing local paths.
 - Session ids and custom shells are validated before they reach a shell.
 - Saving writes to a temporary file and renames it, after backing up the original.
-- Secrets go from the Keychain (`secrets.rs`, Security framework) straight into a terminal's environment in `pty.rs`; they never reach the webview, a file or a command line. The PTY reader masks their values in output.
+- Database passwords are written to the Keychain once and read only by Rust when a query runs.
 - The environment Fawn was started with is cleaned of other tools' session variables (Claude Code, VS Code, iTerm, tmux) before a shell starts.
 
 ClickHouse responses are capped at 16 MiB and returned rows at 10,000. Keep limits on response bytes as well as row counts when adding remote data sources.

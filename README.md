@@ -56,9 +56,6 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
   <img src="docs/images/phone-approve.png" width="260" alt="Answering Claude's permission question from the phone">
 </p>
 
-**Secrets**
-- Each project's passwords and keys live in the macOS Keychain and reach its terminals as environment variables. Agents can use `$DB_PASSWORD` without ever seeing the value; if it shows up on screen, Fawn masks it.
-
 **Claude and Codex**
 - Every project has its own Claude and Codex. ⌘J switches between them.
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
@@ -82,7 +79,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - ⌘O finds any file by name. ⌥-click a file to type its path into the terminal.
 
 **Data (optional)**
-- Turn on the data panel in Settings to run SQL against SQLite files, the project's CSV and Excel files, ClickHouse and PostgreSQL. Read only by default, passwords from the Keychain, results one click from the spreadsheet editor.
+- Turn on the data panel in Settings to run SQL against SQLite files, the project's CSV and Excel files, ClickHouse and PostgreSQL. Read only by default, passwords kept in the Keychain, results one click from the spreadsheet editor.
 
 **Terminal**
 - ⌘F searches the scrollback. ⌘-click a URL or a `file.py:42` path to open it.

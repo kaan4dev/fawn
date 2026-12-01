@@ -388,9 +388,10 @@ pub fn serve(server: Arc<tiny_http::Server>, token: String, host: String, until:
                 let left = MAX_PIN_FAILURES.saturating_sub(pin_failures);
                 event("pin-failed", format!("Wrong PIN entered on a phone ({pin_failures} of {MAX_PIN_FAILURES})."));
                 if left == 0 {
-                    let _ = req.respond(json(403, r#"{"error":"Too many wrong PINs. Phone control is now off on the Mac."}"#.into()));
-                    event("locked", "Phone control turned off after 5 wrong PINs. Turn it on again in Settings when you are sure it was you.".into());
+                    // Shut the door first, then tell the phone: nothing can slip in between.
                     (hooks.stop)();
+                    event("locked", "Phone control turned off after 5 wrong PINs. Turn it on again in Settings when you are sure it was you.".into());
+                    let _ = req.respond(json(403, r#"{"error":"Too many wrong PINs. Phone control is now off on the Mac."}"#.into()));
                     break;
                 }
                 let _ = req.respond(json(401, serde_json::json!({ "error": format!("Wrong PIN. {left} tries left before phone control turns off."), "pin": true }).to_string()));
@@ -609,6 +610,9 @@ mod attacks {
         }
         let (c, _) = post(&t, "/pin", &t.key, "", r#"{"pin":"111111"}"#, None);
         assert_eq!(c, 403);
+        // The server stops before it answers; allow a slow machine a moment to be sure.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while t.stopped.load(Ordering::SeqCst) == 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(20)); }
         assert_eq!(t.stopped.load(Ordering::SeqCst), 1, "server stops itself");
         assert_eq!(t.events.lock().unwrap().iter().filter(|e| **e == "locked").count(), 1);
         // Even the right PIN gets nowhere now: nothing is listening.

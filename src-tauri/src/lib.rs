@@ -150,8 +150,6 @@ pub fn run() {
             search::search_chats,
             secrets::secret_set,
             secrets::secret_delete,
-            secrets::secret_copy,
-            secrets::secret_import,
             quicklook::archive_list,
             quicklook::rich_html,
             quicklook::plist_text,

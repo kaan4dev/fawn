@@ -44,7 +44,7 @@ const preview = {
   showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
 };
 
-// ---------- panels: overview, git review, secrets, prompts, search everywhere ----------
+// ---------- panels: overview, git review, prompts, search everywhere ----------
 let lastServers: { port: number; command: string; pid: number }[] = [];
 function showPanelChrome(key: string) {
   app.classList.remove("no-preview");
@@ -114,7 +114,6 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       { text: "Save Command…", action: () => { tabs.switchWs(w); saveCommandPrompt(); } },
       { text: "Notes", action: () => { tabs.switchWs(w); openNotes(); } },
       { text: "Overview", action: () => { tabs.switchWs(w); panels.overview(w); } },
-      { text: "Secrets…", action: () => { tabs.switchWs(w); panels.secrets(w); } },
       { text: "Review Changes", action: () => { tabs.switchWs(w); panels.review(w); } },
       { text: "Past Conversations…", action: () => pickSession(null, w, tabs) },
       null,
@@ -315,7 +314,6 @@ async function showPreview(path: string | null) {
   if (!path) preview.clear();
   else if (path.startsWith("overview:")) panels.overview(wsByRoot(path.slice(9)));
   else if (path.startsWith("git:")) panels.review(wsByRoot(path.slice(4)));
-  else if (path.startsWith("secrets:")) panels.secrets(wsByRoot(path.slice(8)));
   else if (path === "prompts:") void panels.editPrompts();
   else if (path.startsWith("queue:")) panels.queue(tabs.tabs.find((t) => `queue:${t.key}` === path) ?? tabs.active);
   else if (path === "new-project:") panels.newProject();
@@ -328,7 +326,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|overview:|git:|secrets:|prompts:|queue:|new-project:|data:)/.test(target)) {
+  if (line && !/^(https?:|notes:|overview:|git:|prompts:|queue:|new-project:|data:)/.test(target)) {
     app.classList.remove("no-preview");
     tree.select(target);
     preview.show(target, tree.git.has(target), false, line);
@@ -476,7 +474,6 @@ for (const kind of ["claude", "codex"] as const) {
 }
 $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
-$("btn-secrets").onclick = () => panels.secrets();
 $("btn-shot").onclick = () => void tabs.screenshotTo();
 $("btn-queue").onclick = () => panels.queue();
 $("git-row").onclick = () => panels.review();
@@ -724,7 +721,6 @@ function commands(): Cmd[] {
     { label: "Find a File…", keys: "⌘O", run: () => findFile() },
     { label: "Review Changes", keys: "⌘⇧G", when: () => settings.gitPanel, run: () => panels.review() },
     { label: "Project Notes", keys: "⌘⇧N", run: () => openNotes() },
-    { label: "Project Secrets", run: () => panels.secrets() },
     { label: "Query Data…", when: () => settings.dataPanel, run: () => panels.data() },
     { label: "Add Existing Folder as Project…", run: () => void addProject() },
     { label: "New Project…", run: () => panels.newProject() },

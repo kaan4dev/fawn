@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- The task queue is redesigned: a clear status with one action (Start, Pause or Resume), a progress bar, numbered task cards that show what is done, what is running and what is next, removing single tasks, and a composer where Enter adds a task.
+- Project secrets are removed. The data panel keeps database passwords itself, entered in the connection form and stored in the Keychain.
+- Phone control shuts down before answering the fifth wrong PIN.
+- Includes everything listed under 0.8.1 and 0.8.2, which were not published (a release check caught a timing problem in a test).
+
 ## 0.8.2
 
 - The project overview no longer opens by itself when switching projects; click the project name or use ⌘K › Project Overview.
