@@ -959,6 +959,6 @@ export function isAppShortcut(e: KeyboardEvent): boolean {
   if (!e.metaKey) return false;
   const k = e.key.toLowerCase();
   if (e.key === "Enter" && e.shiftKey) return true; // ⌘⇧Enter: ask both agents
-  return ["t", "w", "j", "p", "b", "k", "d", "o", "[", "]", "{", "}"].includes(k) || /^Digit[1-9]$/.test(e.code);
+  return ["t", "w", "j", "p", "b", "k", "d", "o", "n", "[", "]", "{", "}"].includes(k) || /^Digit[1-9]$/.test(e.code);
   // ⌘K is the command palette; ⌘⇧K clears the terminal.
 }

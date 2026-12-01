@@ -42,6 +42,7 @@ const preview = {
   show: (...a: Parameters<Preview["show"]>) => void loadPreview().then((p) => p.show(...a)),
   showUrl: (url: string) => void loadPreview().then((p) => p.showUrl(url)),
   showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
+  showScratch: (root: string, onSaved: (path: string) => void) => void loadPreview().then((p) => p.showScratch(root, onSaved)),
 };
 
 // ---------- panels: overview, git review, prompts, search everywhere ----------
@@ -319,6 +320,7 @@ async function showPreview(path: string | null) {
   else if (path === "new-project:") panels.newProject();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
+  else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => previewOpen(saved))
   else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
   else preview.show(path, tree.git.has(path));
   requestAnimationFrame(() => tabs.active?.fit.fit());
@@ -326,7 +328,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|overview:|git:|prompts:|queue:|new-project:|data:)/.test(target)) {
+  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:)/.test(target)) {
     app.classList.remove("no-preview");
     tree.select(target);
     preview.show(target, tree.git.has(target), false, line);
@@ -338,6 +340,7 @@ const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d
 tabs.onLink = (url, external) => (isLocal(url) && !external ? previewOpen(url) : openUrl(url));
 tabs.onFileLink = (path, line) => previewOpen(path, line);
 const openNotes = () => previewOpen("notes:" + tabs.activeWs.root);
+const scratchFile = () => previewOpen("scratch:");
 
 function closePreview() {
   toggleWide(false);
@@ -669,7 +672,7 @@ addEventListener("keydown", (e) => {
     case "g": return panels.review();
     case "l": return panels.queue();
     case "c": return tabs.copy(tabs.active, true);
-    case "n": return openNotes();
+    case "n": return e.shiftKey ? openNotes() : scratchFile();
     case "m": return toggleWide();
     case "t": return void (e.shiftKey ? tabs.reopen() : tabs.open());
     case "w": return tabs.active && void closeTab(tabs.active);
@@ -720,6 +723,7 @@ function commands(): Cmd[] {
     { label: "Search Everywhere…", keys: "⌘⇧F", run: () => panels.searchEverywhere() },
     { label: "Find a File…", keys: "⌘O", run: () => findFile() },
     { label: "Review Changes", keys: "⌘⇧G", when: () => settings.gitPanel, run: () => panels.review() },
+    { label: "New File", keys: "⌘N", run: () => scratchFile() },
     { label: "Project Notes", keys: "⌘⇧N", run: () => openNotes() },
     { label: "Query Data…", when: () => settings.dataPanel, run: () => panels.data() },
     { label: "Add Existing Folder as Project…", run: () => void addProject() },

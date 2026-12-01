@@ -106,6 +106,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘⇧2 | Screenshot to the agent |
 | ⌘O | Find a file |
 | ⌘F | Find in terminal |
+| ⌘N | New file (plain text; the name you save it under sets the format) |
 | ⌘⇧N | Project notes |
 | ⌘⇧M | Preview uses the whole window |
 | ⌘K | Command palette: every action |

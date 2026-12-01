@@ -215,6 +215,59 @@ export class Preview {
     this.view.focus();
   }
 
+  /**
+   * A quick scratch file: plain text, kept between launches, no name yet. ⌘S (or Save As…)
+   * asks where to save it and under which name, so the format is chosen by the extension then.
+   */
+  async showScratch(root: string, onSaved: (path: string) => void) {
+    const my = ++this.token;
+    this.path = "scratch:";
+    this.reset();
+    this.head("Untitled", "A new file, not saved yet. ⌘S saves it.", false);
+    const bar = document.createElement("div");
+    bar.className = "office-bar";
+    const status = document.createElement("span");
+    status.className = "office-status";
+    status.textContent = "New file. ⌘S saves it; the name you give sets the format.";
+    const saveBtn = document.createElement("button");
+    saveBtn.textContent = "Save As…";
+    bar.append(status, saveBtn);
+    this.body.appendChild(bar);
+    const KEY = "fawn.scratch";
+    let timer = 0;
+    const saveAs = async () => {
+      if (!this.view) return;
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const target = await save({ title: "Save new file", defaultPath: `${root}/untitled.txt` });
+      if (!target || !this.view) return;
+      try {
+        await writeOwn(target, new TextEncoder().encode(this.view.state.doc.toString()));
+        clearTimeout(timer);
+        localStorage.removeItem(KEY);
+        onSaved(target);
+      } catch (e) { status.textContent = `Could not save: ${e}. Pick a folder you can write to.`; }
+    };
+    saveBtn.onclick = () => void saveAs();
+    if (my !== this.token) return;
+    this.view = new EditorView({
+      parent: this.body,
+      state: EditorState.create({
+        doc: localStorage.getItem(KEY) ?? "",
+        extensions: [
+          lineNumbers(), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
+          search({ top: true }), EditorView.lineWrapping, PANEL_THEME, history(), closeBrackets(),
+          keymap.of([
+            { key: "Mod-s", preventDefault: true, run: () => { void saveAs(); return true; } },
+            ...searchKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
+          ]),
+          // Kept as you type, so switching away (or quitting) never loses it.
+          EditorView.updateListener.of((u) => { if (u.docChanged) { clearTimeout(timer); const t = u.state.doc.toString(); timer = window.setTimeout(() => t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY), 300); } }),
+        ],
+      }),
+    });
+    this.view.focus();
+  }
+
   /** A local dev server (or any page) inside the panel. */
   showUrl(url: string) {
     ++this.token;
