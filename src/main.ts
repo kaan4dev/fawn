@@ -456,13 +456,8 @@ function saveCommandPrompt() {
     onClose: () => tabs.active?.term.focus(),
   });
 }
-let lastWsId = -1;
-tabs.onSwitch = (t) => {
-  const switchedProject = t.ws.id !== lastWsId;
-  lastWsId = t.ws.id;
-  if (!t.previewPath && switchedProject && settings.overviewOnSwitch && tabs.tabs.length > 0) return panels.overview(t.ws);
-  void showPreview(t.previewPath);
-};
+// The overview opens only when asked (project name, ⌘K), never by itself on a switch.
+tabs.onSwitch = (t) => { void showPreview(t.previewPath); };
 
 // ---------- controls ----------
 $("btn-newtab").onclick = () => popup([

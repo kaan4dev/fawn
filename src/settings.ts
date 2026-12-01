@@ -18,8 +18,6 @@ export interface Settings {
   restoreSession: "ask" | "always" | "never";
   /** Show a "N changes" row that opens the git review panel. */
   gitPanel: boolean;
-  /** Show the project overview when switching to a project with nothing open. */
-  overviewOnSwitch: boolean;
   /** ⌘; opens saved prompts. */
   promptLibrary: boolean;
   /** Your own phone number or Apple ID email; Fawn iMessages you when an agent finishes. */
@@ -55,7 +53,6 @@ const DEFAULTS: Settings = {
   appleNotes: true,
   restoreSession: "ask",
   gitPanel: true,
-  overviewOnSwitch: true,
   promptLibrary: true,
   phone: "",
   phoneNotify: false,

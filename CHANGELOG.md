@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2
+
+- The project overview no longer opens by itself when switching projects; click the project name or use ⌘K › Project Overview.
+- AGENTS.md gives Codex the same repository rules as CLAUDE.md.
+
 ## 0.8.1
 
 - Spreadsheets: font names from a workbook can no longer carry extra CSS into the grid.

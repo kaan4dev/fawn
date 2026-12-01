@@ -37,7 +37,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - A list of the servers running in the project, with their ports. Click to preview, or stop one.
 
 **Where you left off**
-- Switching to a project shows its overview: recent Claude and Codex conversations with Resume, branch and changes, open tasks from the notes, running servers.
+- Click a project's name for its overview: recent Claude and Codex conversations with Resume, branch and changes, open tasks from the notes, running servers.
 - Search everywhere (⌘⇧F): every terminal, every project's notes, the project's files and all past conversations.
 - Review changes (⌘⇧G): diffs, stage, discard, commit and push without leaving Fawn.
 

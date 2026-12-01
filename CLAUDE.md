@@ -13,7 +13,7 @@ Fawn must never cost anything to build, ship, run or update. This is the most im
 
 ## 2. Commits
 
-- Never add `Co-Authored-By: Claude` or "Generated with Claude Code" to commits or PRs.
+- Never add an AI agent (Claude, Codex or any other) as co-author, and no "Generated with" lines, in commits or PRs.
 - Commit as `kaan4dev` with the GitHub noreply address (set in this repo's local git config).
 
 ## 3. Light
