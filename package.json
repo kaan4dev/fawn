@@ -1,7 +1,7 @@
 {
   "name": "fawn",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A light macOS terminal for working across projects with Claude Code and Codex",
   "license": "MIT",
   "repository": {

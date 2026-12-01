@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- The task queue knows when a task is really done: it reads Claude's and Codex's own session files instead of guessing from quiet output. A permission question or a long command no longer sends the next task early, and starting a queue while the agent is busy no longer skips the first task.
+- Everything opened in the preview stays as a tab above it, per project.
+- New file (⌘N, or New File at the top right): a plain-text file kept until you save it; the name you save it under sets the format.
+- The preview follows the open file: when an agent or git changes it, the new version shows, at the same scroll position. Unsaved edits are never replaced.
+- File links that agents print open in the preview (⌘-click) instead of the system's default app.
+- Relative paths at the end of a sentence are clickable, and resolve from the project root too.
+- Removed: screenshot to the agent (⌘⇧2) and the past conversations button. Claude's and Codex's menus still offer Choose a Session.
+
 ## 0.9.0
 
 - The task queue is redesigned: a clear status with one action (Start, Pause or Resume), a progress bar, numbered task cards that show what is done, what is running and what is next, removing single tasks, and a composer where Enter adds a task.
