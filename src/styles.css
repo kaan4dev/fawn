@@ -570,7 +570,16 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .queue .qnum { width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center; font: 600 11px var(--sans); color: var(--muted); background: rgba(255,255,255,.07); margin-top: -1px; }
 .queue .qlist li.now .qnum { background: var(--signal); color: #1b1b1d; }
 .queue .qlist li.done .qnum { background: none; color: #a9c98a; }
-.queue .qtext { flex: 1; min-width: 0; white-space: pre-wrap; line-height: 1.45; font-size: 13px; color: var(--text); }
+.queue .qmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.queue .qtext { white-space: pre-wrap; line-height: 1.45; font-size: 13px; color: var(--text); }
+.queue .qtime { font-size: 11px; color: var(--faint); }
+.queue .qlist li.movable { cursor: grab; }
+.queue .qlist li.dragging { cursor: grabbing; background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 8px 24px rgba(0,0,0,.35); user-select: none; z-index: 1; }
+.queue .qlist.sorting { user-select: none; }
+.queue .qhistory { margin-top: 18px; }
+.queue .qhistory summary { cursor: default; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 0; }
+.queue .qhistory summary:hover { color: var(--text); }
+.queue .qpast { margin-top: 8px; }
 .queue .qlist li.done .qtext { color: var(--faint); text-decoration: line-through; text-decoration-color: rgba(255,255,255,.15); }
 .queue .qtag { font-size: 11px; font-weight: 600; color: var(--signal); flex: none; margin-top: 2px; }
 .queue .qrm { visibility: hidden; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--faint); flex: none; }

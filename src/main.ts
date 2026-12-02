@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
-import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename } from "./tabs";
+import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename, newTasks } from "./tabs";
 import { FileTree } from "./explorer";
 import type { Preview } from "./preview";
 import { icon, hydrateIcons } from "./icons";
@@ -1061,7 +1061,7 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
     const q = tab.queue;
     return reply(200, {
       title: tabs.title(tab), project: tab.ws.name, kind: tabs.effectiveKind(tab), status: phoneStatus(tab), lines, prompt,
-      queue: q ? { items: q.items, done: q.done, running: q.running } : null,
+      queue: q ? { items: q.items.map((x) => x.text), done: q.done, running: q.running } : null,
     });
   }
   if (action === "send" && typeof b.text === "string" && b.text.length <= 20000) {
@@ -1072,8 +1072,8 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
   if (action === "attach" && typeof b.path === "string") { invoke("pty_write", { id: tab.ptyId, data: quotePath(b.path) + " " }); return reply(200, { path: b.path }); }
   if (action === "queue-add" && typeof b.text === "string" && b.text.length <= 50000) {
     const items = b.text.split(/\n\s*\n/).map((x: string) => x.trim()).filter(Boolean);
-    if (tab.queue && tab.queue.done < tab.queue.items.length) { tab.queue.items.push(...items); tab.queue.fromPhone = true; }
-    else tab.queue = { items, done: 0, running: false, fromPhone: true };
+    if (tab.queue && tab.queue.done < tab.queue.items.length) { tab.queue.items.push(...newTasks(items)); tab.queue.fromPhone = true; }
+    else tab.queue = { items: newTasks(items), done: 0, running: false, fromPhone: true };
     tabs.save(); tabs.onChange();
     return reply(200, {});
   }

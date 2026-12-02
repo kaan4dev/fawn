@@ -4,7 +4,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { ask, message, open as pickFile } from "@tauri-apps/plugin-dialog";
-import { Tabs, Workspace, Tab, pretty, tilde } from "./tabs";
+import { Tabs, Workspace, Tab, Task, pretty, tilde, newTasks } from "./tabs";
 import * as palette from "./palette";
 import { settings } from "./settings";
 import { icon } from "./icons";
@@ -332,6 +332,25 @@ Write tests for {{what}}. Use the test setup the project already has and run the
 
   // ------------------------------------------------------------------ task queue (⌘⇧L)
 
+  /** "Added 14:05", "Added 2 Dec 14:05, finished 16:40 after 2 h 35 min". */
+  function when(ms: number): string {
+    const dt = new Date(ms), now = new Date();
+    const time = dt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    if (dt.toDateString() === now.toDateString()) return time;
+    const day = dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(dt.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+    return `${day} ${time}`;
+  }
+  function span(ms: number): string {
+    const m = Math.max(1, Math.round(ms / 60000));
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  }
+  function taskTimes(x: Task): string {
+    const parts = [x.added ? `Added ${when(x.added)}` : "Added before dates were kept"];
+    if (x.finished) parts.push(`finished ${when(x.finished)}${x.sent ? ` after ${span(x.finished - x.sent)}` : ""}`);
+    else if (x.sent) parts.push(`sent ${when(x.sent)}`);
+    return parts.join(", ");
+  }
+
   function queue(t: Tab | null = tabs.active) {
     if (!t) return;
     d.showCustom(`queue:${t.key}`, `Task queue`, "Each task is sent when the agent finishes the previous one", (host) => {
@@ -348,8 +367,8 @@ Write tests for {{what}}. Use the test setup the project already has and run the
       const addTask = () => {
         const text = input.value.trim();
         if (!text) return;
-        if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(text);
-        else t.queue = { items: [text], done: 0, running: false };
+        if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(...newTasks([text]));
+        else t.queue = { items: newTasks([text]), done: 0, running: false };
         input.value = "";
         tabs.save(); draw(); input.focus();
       };
@@ -389,9 +408,9 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           const empty = el("div", "qempty");
           empty.append(
             el("p", "qlead", "Line up work for this agent."),
-            el("p", "odim", "Add tasks below and press Start. Fawn types the first into this terminal, waits until Claude or Codex records that it has finished (a question for you, or a long command, is not finished), then types the next."),
+            el("p", "odim", "Add tasks below and press Start. Fawn types the first into this terminal, waits until Claude or Codex records that it has finished (a question for you, or a long command, is not finished), then types the next. Drag tasks that are still waiting to change their order."),
           );
-          body.appendChild(empty);
+          body.append(empty, historyBox);
           return;
         }
         if (total) {
@@ -402,12 +421,16 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           body.appendChild(bar);
         }
         const list = el("ol", "qlist");
+        // Tasks not yet typed into the terminal can be dragged into a new order.
+        const firstMovable = done + (q!.sentAt !== undefined ? 1 : 0);
         q!.items.forEach((item, i) => {
           const st = i < done ? "done" : i === done && (q!.running || q!.sentAt) ? "now" : "next";
           const li = el("li", st);
+          li.dataset.i = String(i);
           const num = el("span", "qnum", st === "done" ? "✓" : String(i + 1));
-          const text = el("span", "qtext", item);
-          li.append(num, text);
+          const main = el("div", "qmain");
+          main.append(el("span", "qtext", item.text), el("span", "qtime", taskTimes(item)));
+          li.append(num, main);
           if (st === "now") li.appendChild(el("span", "qtag", q!.sentAt ? "Working" : "Waiting"));
           if (st === "next") {
             const rm = el("button", "qrm");
@@ -416,13 +439,75 @@ Write tests for {{what}}. Use the test setup the project already has and run the
             rm.onclick = () => { q!.items.splice(i, 1); if (!q!.items.length) t.queue = null; tabs.save(); draw(); };
             li.appendChild(rm);
           }
+          if (i >= firstMovable) {
+            li.classList.add("movable");
+            li.title = "Drag to change the order";
+            li.addEventListener("pointerdown", (e) => dragTask(e, li, list, firstMovable));
+          }
           list.appendChild(li);
         });
         body.appendChild(list);
+        body.appendChild(historyBox);
       };
+
+      // Drag with pointer events (the webview's own drag and drop is reserved for files).
+      let dragging = false;
+      const dragTask = (e: PointerEvent, li: HTMLElement, list: HTMLElement, firstMovable: number) => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        const startY = e.clientY;
+        let moved = false;
+        const movable = () => [...list.children].filter((c) => Number((c as HTMLElement).dataset.i) >= firstMovable || c === li) as HTMLElement[];
+        const move = (ev: PointerEvent) => {
+          if (!moved && Math.abs(ev.clientY - startY) < 5) return;
+          if (!moved) { moved = dragging = true; li.classList.add("dragging"); list.classList.add("sorting"); window.getSelection()?.removeAllRanges(); }
+          ev.preventDefault();
+          const others = movable().filter((c) => c !== li);
+          const after = others.find((c) => { const r = c.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
+          if (after) { if (li.nextElementSibling !== after) list.insertBefore(li, after); }
+          else if (others.length && list.lastElementChild !== li) list.appendChild(li);
+        };
+        const up = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          if (!moved) return;
+          dragging = false;
+          const q = t.queue;
+          if (q) {
+            const order = movable().map((c) => Number(c.dataset.i));
+            const start = done0(q);
+            if (order.every((n) => n >= start && n < q.items.length)) {
+              const moved = order.map((n) => q.items[n]);
+              q.items.splice(start, moved.length, ...moved);
+              tabs.save();
+            }
+          }
+          draw();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+      };
+      // The queue may have moved on during a drag; only tasks still waiting are reordered.
+      const done0 = (q: { done: number; sentAt?: number }) => q.done + (q.sentAt !== undefined ? 1 : 0);
+
+      // Finished tasks are kept for good (Fawn's data folder, tasks.jsonl), even after Clear.
+      const historyBox = el("details", "qhistory");
+      const summary = el("summary", "", "Finished earlier in this project");
+      const past = el("ol", "qlist qpast");
+      historyBox.append(summary, past);
+      historyBox.addEventListener("toggle", async () => {
+        if (!historyBox.open) return;
+        const rows = await invoke<(Task & { agent: string })[]>("task_log_list", { root: t.ws.root, limit: 200 }).catch(() => []);
+        past.replaceChildren(...(rows.length ? rows.map((r) => {
+          const li = el("li", "done");
+          const main = el("div", "qmain");
+          main.append(el("span", "qtext", r.text), el("span", "qtime", `${r.agent === "codex" ? "Codex" : r.agent === "claude" ? "Claude" : "Terminal"}, ${taskTimes(r)}`));
+          li.append(el("span", "qnum", "✓"), main);
+          return li;
+        }) : [el("p", "odim", "Tasks this project's queues finish are listed here.")]));
+      });
       draw();
       input.focus();
-      redrawQueue = () => { if (host.isConnected) draw(); else redrawQueue = null; };
+      redrawQueue = () => { if (!host.isConnected) redrawQueue = null; else if (!dragging) draw(); };
     });
   }
   let redrawQueue: (() => void) | null = null;

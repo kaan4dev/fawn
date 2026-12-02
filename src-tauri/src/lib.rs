@@ -1,5 +1,6 @@
 mod attach;
 mod awake;
+mod tasklog;
 mod convert;
 mod data;
 mod fs;
@@ -164,6 +165,8 @@ pub fn run() {
             awake::awake_start,
             awake::awake_stop,
             awake::awake_status,
+            tasklog::task_log_add,
+            tasklog::task_log_list,
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,

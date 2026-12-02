@@ -60,7 +60,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Every project has its own Claude and Codex. ⌘J switches between them.
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
-- A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight. "Finished" is read from Claude's and Codex's own session files, so a question for you or a long command never counts as done.
+- A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight. "Finished" is read from Claude's and Codex's own session files, so a question for you or a long command never counts as done. Drag waiting tasks to reorder them; every task keeps when it was added and finished, and finished tasks stay listed per project.
 - When an agent finishes, Fawn lists the files that run changed.
 - Pasting an image or dropping files types their paths.
 - A prompt library (⌘;) keeps your best instructions, with `{{placeholders}}` filled in when you use them.

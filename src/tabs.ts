@@ -13,8 +13,12 @@ import { findPaths } from "./pathlib";
 export type Kind = "shell" | "claude" | "codex";
 
 
+/** One queued task. Times are ms since the epoch; 0 means "not known" (queues from before 0.11). */
+export interface Task { text: string; added: number; sent?: number; finished?: number }
+export const newTasks = (texts: string[]): Task[] => texts.map((text) => ({ text, added: Date.now() }));
+
 export interface Queue {
-  items: string[];
+  items: Task[];
   /** Tasks finished; `items[done]` is the current or next one. */
   done: number;
   running: boolean;
@@ -305,7 +309,10 @@ export class Tabs {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
           t.previewPath = st.previewPath ?? null;
           t.name = st.name ?? null;
-          if (st.queue?.items?.length) t.queue = { ...st.queue, running: false }; // never auto-resume a queue
+          if (st.queue?.items?.length) {
+            const items = (st.queue.items as (Task | string)[]).map((x) => typeof x === "string" ? { text: x, added: 0 } : x);
+            t.queue = { ...st.queue, items, running: false }; // never auto-resume a queue
+          }
         }
         // Put the saved "last used" tab of each project back in front of its MRU.
         const order = this.wsTabs(ws);
@@ -586,7 +593,8 @@ export class Tabs {
         if (q.done >= q.items.length) { q.running = false; return; }
         if (quiet < 4000) return;
         q.sentAt = Date.now();
-        this.sendPrompt(t, q.items[q.done]);
+        q.items[q.done].sent = q.sentAt;
+        this.sendPrompt(t, q.items[q.done].text);
         this.save();
         this.onChange();
         return;
@@ -594,12 +602,15 @@ export class Tabs {
       if (Date.now() - q.sentAt < 5000) return;
       const kind = this.effectiveKind(t);
       const turn = kind === "shell" ? "unknown"
-        : await invoke<string>("agent_turn", { kind, cwd: t.cwd, prompt: q.items[q.done], since: q.sentAt }).catch(() => "unknown");
+        : await invoke<string>("agent_turn", { kind, cwd: t.cwd, prompt: q.items[q.done].text, since: q.sentAt }).catch(() => "unknown");
       if (t.queue !== q || !q.running || q.sentAt === undefined) return;
       const over = turn === "done"
         // No transcript found: answered (output after sending) and quiet for 10 s.
         || turn === "unknown" && quiet > 10000 && Date.now() - q.sentAt > 15000;
       if (!over || quiet < 1500) return;
+      const task = q.items[q.done];
+      task.finished = Date.now();
+      invoke("task_log_add", { entry: { root: t.ws.root, project: t.ws.name, agent: kind, text: task.text, added: task.added, sent: task.sent ?? null, finished: task.finished } }).catch(() => {});
       q.done++;
       q.sentAt = undefined;
       const finished = q.done >= q.items.length;
