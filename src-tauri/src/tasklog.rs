@@ -1,5 +1,7 @@
 //! A permanent record of finished queue tasks: one JSON object per line in `tasks.jsonl`
 //! in Fawn's data folder. Append-only, so a crash can at worst lose the last line.
+//! `tasks.csv` next to it is rewritten after every task, newest first, with local times, so
+//! the history opens as a table in Fawn, the data panel (SQL) or Excel.
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -43,18 +45,54 @@ fn list(path: &Path, root: &str, limit: usize) -> Vec<TaskEntry> {
         .filter(|e| root.is_empty() || e.root == root)
         .collect();
     out.reverse();
-    out.truncate(limit.min(1000));
+    out.truncate(limit);
     out
+}
+
+/// "2026-12-02 16:24" in the Mac's time zone.
+fn local(ms: u64) -> String {
+    let secs = (ms / 1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() { return String::new(); }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+}
+
+fn csv_cell(v: &str) -> String {
+    if v.contains([',', '"', '\n', '\r']) || v.starts_with(' ') || v.ends_with(' ') { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() }
+}
+
+fn write_csv(jsonl: &Path) -> Result<PathBuf, String> {
+    let out = jsonl.with_extension("csv");
+    let mut csv = String::from("\u{feff}Finished,Project,Agent,Task,Added,Sent,Minutes,Folder\n");
+    for e in list(jsonl, "", usize::MAX) {
+        let opt = |t: u64| if t == 0 { String::new() } else { local(t) };
+        let minutes = e.sent.filter(|&s| s > 0 && e.finished >= s).map(|s| ((e.finished - s) as f64 / 60000.0).round().max(1.0).to_string()).unwrap_or_default();
+        let agent = match e.agent.as_str() { "claude" => "Claude", "codex" => "Codex", _ => "Terminal" };
+        let row = [local(e.finished), e.project, agent.into(), e.text, opt(e.added), opt(e.sent.unwrap_or(0)), minutes, e.root];
+        csv += &row.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(",");
+        csv.push('\n');
+    }
+    let tmp = out.with_extension("csv.tmp");
+    std::fs::write(&tmp, csv).and_then(|_| std::fs::rename(&tmp, &out)).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 #[tauri::command]
 pub fn task_log_add(app: tauri::AppHandle, entry: TaskEntry) -> Result<(), String> {
-    append(&file(&app)?, &entry)
+    let f = file(&app)?;
+    append(&f, &entry)?;
+    write_csv(&f).map(|_| ())
+}
+
+/// The history as a table (rewritten now), for opening in the preview.
+#[tauri::command]
+pub fn task_log_table(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(write_csv(&file(&app)?)?.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
 pub fn task_log_list(app: tauri::AppHandle, root: String, limit: usize) -> Result<Vec<TaskEntry>, String> {
-    Ok(list(&file(&app)?, &root, limit))
+    Ok(list(&file(&app)?, &root, limit.min(1000)))
 }
 
 #[cfg(test)]
@@ -77,6 +115,11 @@ mod tests {
         assert_eq!(list(&p, "", 10).len(), 3);
         assert_eq!(list(&p, "/a", 1).len(), 1);
         assert!(append(&p, &e("/a", &"x".repeat(60_000), 4)).is_err());
+        let csv = std::fs::read_to_string(write_csv(&p).unwrap()).unwrap();
+        let lines: Vec<&str> = csv.lines().collect();
+        assert!(lines[0].starts_with("\u{feff}Finished,Project,Agent,Task"));
+        assert!(lines[1].contains(",second,") && lines[1].contains(",/a"));
+        assert!(csv.contains("\"first\nline two\""));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

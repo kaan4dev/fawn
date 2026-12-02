@@ -493,7 +493,14 @@ Write tests for {{what}}. Use the test setup the project already has and run the
       const historyBox = el("details", "qhistory");
       const summary = el("summary", "", "Finished earlier in this project");
       const past = el("ol", "qlist qpast");
-      historyBox.append(summary, past);
+      const tableBtn = button("Open as table", async () => {
+        try { d.open(await invoke<string>("task_log_table")); }
+        catch (e) { void message(`Could not write the table: ${e}`, { title: "Task history", kind: "error" }); }
+      }, "quiet");
+      tableBtn.title = "Every finished task from all projects, as tasks.csv: sort, filter, or query it in the data panel";
+      const pastBar = el("div", "qpastbar");
+      pastBar.append(el("span", "odim", "Kept in Fawn's data folder, also after Clear."), tableBtn);
+      historyBox.append(summary, pastBar, past);
       historyBox.addEventListener("toggle", async () => {
         if (!historyBox.open) return;
         const rows = await invoke<(Task & { agent: string })[]>("task_log_list", { root: t.ws.root, limit: 200 }).catch(() => []);

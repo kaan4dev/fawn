@@ -1161,6 +1161,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "ignore",
+ "libc",
  "libproc",
  "native-tls",
  "portable-pty",

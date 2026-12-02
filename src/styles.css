@@ -579,6 +579,7 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .queue .qhistory { margin-top: 18px; }
 .queue .qhistory summary { cursor: default; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 0; }
 .queue .qhistory summary:hover { color: var(--text); }
+.queue .qpastbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: 12px; }
 .queue .qpast { margin-top: 8px; }
 .queue .qlist li.done .qtext { color: var(--faint); text-decoration: line-through; text-decoration-color: rgba(255,255,255,.15); }
 .queue .qtag { font-size: 11px; font-weight: 600; color: var(--signal); flex: none; margin-top: 2px; }

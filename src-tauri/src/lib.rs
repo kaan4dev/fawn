@@ -167,6 +167,7 @@ pub fn run() {
             awake::awake_status,
             tasklog::task_log_add,
             tasklog::task_log_list,
+            tasklog::task_log_table,
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,
