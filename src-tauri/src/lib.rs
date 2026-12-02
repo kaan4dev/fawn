@@ -162,6 +162,7 @@ pub fn run() {
             sessions::agent_sessions,
             sessions::agent_turn,
             sessions::agent_idle,
+            search::find_in_project,
             inbox::open_inbox_take,
             awake::awake_start,
             awake::awake_stop,

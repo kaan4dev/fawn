@@ -504,12 +504,24 @@ export class Tabs {
         const found = findPaths(logical.text, tab.cwd, homeDir, tab.ws.root);
         if (!found.length) return done(undefined);
         const kinds = await invoke<number[]>("paths_exist", { paths: found.flatMap((f) => f.candidates.map((c) => c.path)) });
-        const links: import("@xterm/xterm").ILink[] = [];
         let k = 0;
-        for (const f of found) {
-          // Longest candidate that exists wins ("Mobile Documents/…" over "Mobile").
+        // Longest candidate that exists wins ("Mobile Documents/…" over "Mobile").
+        const bests = found.map((f) => {
           let best: { path: string; len: number; kind: number } | null = null;
           for (const c of f.candidates) { const kind = kinds[k++]; if (kind && (!best || c.len > best.len)) best = { ...c, kind }; }
+          return best;
+        });
+        // A relative path that exists neither here nor at the project root was likely written
+        // relative to a subfolder the agent worked in: look for a project file ending in it.
+        const missing = found.map((f, i) => ({ f, i, len: Math.max(...f.candidates.map((c) => c.len)) }))
+          .filter(({ f, i, len }) => !bests[i] && !/^[~/]/.test(logical.text.slice(f.start, f.start + len)));
+        if (missing.length) {
+          const hits = await invoke<(string | null)[]>("find_in_project", { root: tab.ws.root, rels: missing.map(({ f, len }) => logical.text.slice(f.start, f.start + len)) }).catch(() => []);
+          missing.forEach(({ i, len }, j) => { const p = hits[j]; if (p) bests[i] = { path: p, len, kind: 1 }; });
+        }
+        const links: import("@xterm/xterm").ILink[] = [];
+        for (const [fi, f] of found.entries()) {
+          const best = bests[fi];
           if (!best) continue;
           const tail = logical.text.slice(f.start + best.len).match(/^:(\d+)(?::\d+)?/);
           const len = best.len + (tail ? tail[0].length : 0);

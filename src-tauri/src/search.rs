@@ -137,3 +137,58 @@ mod tests {
         assert!(s.starts_with('…') && s.ends_with('…') && s.contains("needle"));
     }
 }
+
+/// Files of a project, listed at most every 20 s (hovering many lines must not rescan iCloud).
+type FileList = (String, std::time::Instant, std::sync::Arc<Vec<String>>);
+static FILE_LISTS: std::sync::Mutex<Vec<FileList>> = std::sync::Mutex::new(Vec::new());
+
+fn project_files(root: &str) -> std::sync::Arc<Vec<String>> {
+    if let Some((_, at, list)) = FILE_LISTS.lock().unwrap().iter().find(|(r, _, _)| r == root)
+        && at.elapsed().as_secs() < 20 { return list.clone(); }
+    let mut files = vec![];
+    // Not .gitignore: generated files (data/*.xlsx, out/) are exactly what agents mention.
+    let walker = ignore::WalkBuilder::new(root).hidden(true).git_ignore(false).ignore(false).max_depth(Some(8))
+        .filter_entry(|e| !matches!(e.file_name().to_str(), Some("node_modules" | ".git" | "target" | "dist" | ".venv" | "venv" | "__pycache__")))
+        .build();
+    for entry in walker.flatten() {
+        if files.len() >= 100_000 { break; }
+        if entry.file_type().is_some_and(|t| t.is_file()) { files.push(entry.path().to_string_lossy().into_owned()); }
+    }
+    let list = std::sync::Arc::new(files);
+    let mut g = FILE_LISTS.lock().unwrap();
+    g.retain(|(r, _, _)| r != root);
+    if g.len() >= 8 { g.remove(0); }
+    g.push((root.to_string(), std::time::Instant::now(), list.clone()));
+    list
+}
+
+/// The file a relative path most likely means when it is not relative to the terminal's folder:
+/// agents often write paths relative to a subfolder they worked in ("data/x.xlsx" for
+/// "demo-dashboards/data/x.xlsx"). The shortest project file ending in "/<rel>" wins.
+fn by_suffix(files: &[String], rel: &str) -> Option<String> {
+    let rel = rel.trim_start_matches("./");
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with("..") { return None; }
+    let tail = format!("/{rel}");
+    files.iter().filter(|f| f.ends_with(&tail)).min_by_key(|f| f.len()).cloned()
+}
+
+#[tauri::command]
+pub async fn find_in_project(root: String, rels: Vec<String>) -> Vec<Option<String>> {
+    if root.is_empty() || !Path::new(&root).is_dir() { return vec![None; rels.len()]; }
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = project_files(&root);
+        rels.iter().take(32).map(|r| by_suffix(&files, r)).collect()
+    }).await.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod suffix_tests {
+    #[test]
+    fn a_path_relative_to_a_subfolder_is_found_and_the_shortest_wins() {
+        let files: Vec<String> = ["/p/demo/data/x.xlsx", "/p/old/demo/data/x.xlsx", "/p/data2/x.xlsx", "/p/a/notes.md"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::by_suffix(&files, "data/x.xlsx").as_deref(), Some("/p/demo/data/x.xlsx"));
+        assert_eq!(super::by_suffix(&files, "./notes.md").as_deref(), Some("/p/a/notes.md"));
+        assert_eq!(super::by_suffix(&files, "ta/x.xlsx"), None); // whole names only
+        assert_eq!(super::by_suffix(&files, "../x.xlsx"), None);
+    }
+}
