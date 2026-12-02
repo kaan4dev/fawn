@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Task queue: no longer waits forever while Claude's background jobs run. The status line under Claude ticks every second, so the terminal never went quiet and the next task was never sent; Fawn now asks Claude's and Codex's transcript whether the last turn has ended.
 - Task queue: drag waiting tasks to change their order. Every task shows when it was added, sent and finished (and how long it took). Finished tasks are kept for good in `tasks.jsonl` in Fawn's data folder, even after Clear; open "Finished earlier in this project" at the bottom of the queue to see them. "Open as table" shows every finished task from all projects as `tasks.csv` (date, project, agent, task, minutes), ready to sort, query in the data panel or open in Excel.
 - Keep Awake (top right, or ⌘K): keeps the Mac awake for 1 to 12 hours so agents keep working while you are away. The screen can still turn off and lock; the button counts down, and the time left survives a restart. Closing the lid still sleeps the Mac unless an external display is connected.
 - When an agent runs `open notes.md` in a Fawn terminal, the file shows in Fawn's preview instead of jumping to another app (VS Code, for one). Folders, web pages, apps and `open` with options still go to macOS. Settings › Terminal can turn this off. Applies to terminals opened after updating.

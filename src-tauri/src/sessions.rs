@@ -157,8 +157,7 @@ fn claude_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool>
                     _ => None,
                 }
             },
-            |v| v.get("type").and_then(Value::as_str) == Some("system")
-                && matches!(v.get("subtype").and_then(Value::as_str), Some("turn_duration" | "stop_hook_summary")))
+            claude_end)
     })
 }
 
@@ -188,6 +187,62 @@ fn codex_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> 
     })
 }
 
+/// Idle when the last end-of-turn marker comes after the last sign of work.
+fn idle_in(lines: &[Value], is_end: impl Fn(&Value) -> bool, is_work: impl Fn(&Value) -> bool) -> Option<bool> {
+    let end = lines.iter().rposition(&is_end);
+    let work = lines.iter().rposition(|v| is_work(v) && !is_end(v));
+    match (end, work) {
+        (None, None) => None,
+        (Some(e), w) => Some(w.is_none_or(|w| e > w)),
+        (None, Some(_)) => Some(false),
+    }
+}
+
+fn claude_end(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("system")
+        && matches!(v.get("subtype").and_then(Value::as_str), Some("turn_duration" | "stop_hook_summary"))
+}
+
+fn claude_idle(cwd: &str, home: &Path) -> Option<bool> {
+    let key: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let rd = std::fs::read_dir(home.join(".claude/projects").join(key)).ok()?;
+    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
+    let p = newest(files, 1).into_iter().next()?;
+    let lines: Vec<Value> = tail_lines(&p, 1 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    idle_in(&lines, claude_end, |v| matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")))
+}
+
+fn codex_idle(cwd: &str, home: &Path) -> Option<bool> {
+    let mut files = vec![];
+    walk(&home.join(".codex/sessions"), &mut files, 0);
+    newest(files, 6).iter().find_map(|p| {
+        let first = BufReader::new(File::open(p).ok()?).lines().next()?.ok()?;
+        let meta: Value = serde_json::from_str(&first).ok()?;
+        if meta.get("payload")?.get("cwd")?.as_str()? != cwd { return None; }
+        let lines: Vec<Value> = tail_lines(p, 1 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let kind = |v: &Value| v.get("payload").and_then(|p| p.get("type")).and_then(Value::as_str).map(str::to_string);
+        idle_in(&lines,
+            |v| matches!(kind(v).as_deref(), Some("task_complete" | "turn_aborted")),
+            |v| v.get("type").and_then(Value::as_str) == Some("response_item") || matches!(kind(v).as_deref(), Some("task_started" | "user_message")))
+    })
+}
+
+/// For the task queue, before typing the next task: "idle" when the agent's newest transcript
+/// for this folder ends with a finished turn (background jobs may still run), "busy" while a
+/// turn is in progress, "unknown" without a transcript.
+#[tauri::command]
+pub async fn agent_idle(kind: String, cwd: String) -> &'static str {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(home) = dirs::home_dir() else { return "unknown" };
+        let r = match kind.as_str() {
+            "claude" => claude_idle(&cwd, &home),
+            "codex" => codex_idle(&cwd, &home),
+            _ => None,
+        };
+        match r { Some(true) => "idle", Some(false) => "busy", None => "unknown" }
+    }).await.unwrap_or("unknown")
+}
+
 /// For the task queue: "done" once the agent's own transcript records the end of the turn that
 /// `prompt` started, "working" while it has not, "unknown" when no transcript mentions the prompt.
 #[tauri::command]
@@ -211,7 +266,7 @@ pub fn valid_session_id(id: String) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{turn_in, valid_session_id};
+    use super::{idle_in, turn_in, valid_session_id};
     use serde_json::{json, Value};
 
     fn claude_prompt(v: &Value) -> Option<String> {
@@ -234,6 +289,19 @@ mod tests {
         assert_eq!(turn_in(&next, p, claude_prompt, claude_end), Some(true));
         // Not sent yet: unknown, never "done" because an older turn ended.
         assert_eq!(turn_in(&start[..2], p, claude_prompt, claude_end), None);
+    }
+
+    #[test]
+    fn idle_means_the_last_turn_ended_after_the_last_work() {
+        let work = |v: &Value| v["type"] == "user" || v["type"] == "assistant";
+        let mut l = vec![json!({"type":"user","message":{"content":"x"}}), json!({"type":"assistant"})];
+        assert_eq!(idle_in(&l, claude_end, work), Some(false));
+        l.push(json!({"type":"system","subtype":"turn_duration"}));
+        l.push(json!({"type":"queue-operation"})); // bookkeeping after the end is not work
+        assert_eq!(idle_in(&l, claude_end, work), Some(true));
+        l.push(json!({"type":"assistant"})); // resumed, e.g. a background agent reported back
+        assert_eq!(idle_in(&l, claude_end, work), Some(false));
+        assert_eq!(idle_in(&[], claude_end, work), None);
     }
 
     #[test]

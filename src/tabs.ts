@@ -591,7 +591,12 @@ export class Tabs {
       if (q.sentAt === undefined) {
         // Not sent yet: wait until the agent has been idle a moment, then type it.
         if (q.done >= q.items.length) { q.running = false; return; }
-        if (quiet < 4000) return;
+        // Claude and Codex: ask their transcript whether the last turn has ended. Output alone
+        // cannot tell: their status line keeps ticking while background jobs run.
+        const kind = this.effectiveKind(t);
+        const idle = kind === "shell" ? "unknown" : await invoke<string>("agent_idle", { kind, cwd: t.cwd }).catch(() => "unknown");
+        if (t.queue !== q || !q.running || q.sentAt !== undefined) return;
+        if (idle === "busy" || idle === "unknown" && quiet < 4000) return;
         q.sentAt = Date.now();
         q.items[q.done].sent = q.sentAt;
         this.sendPrompt(t, q.items[q.done].text);
@@ -607,7 +612,7 @@ export class Tabs {
       const over = turn === "done"
         // No transcript found: answered (output after sending) and quiet for 10 s.
         || turn === "unknown" && quiet > 10000 && Date.now() - q.sentAt > 15000;
-      if (!over || quiet < 1500) return;
+      if (!over || turn === "unknown" && quiet < 1500) return;
       const task = q.items[q.done];
       task.finished = Date.now();
       invoke("task_log_add", { entry: { root: t.ws.root, project: t.ws.name, agent: kind, text: task.text, added: task.added, sent: task.sent ?? null, finished: task.finished } }).catch(() => {});

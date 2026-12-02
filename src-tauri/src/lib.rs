@@ -161,6 +161,7 @@ pub fn run() {
             servers::stop_server,
             sessions::agent_sessions,
             sessions::agent_turn,
+            sessions::agent_idle,
             inbox::open_inbox_take,
             awake::awake_start,
             awake::awake_stop,
