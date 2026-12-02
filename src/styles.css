@@ -309,6 +309,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
   border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 500;
 }
 .repo:hover { background: var(--select); color: var(--text); }
+.repo.on { color: var(--text); background: var(--raise); }
 
 /* ---------- find in terminal ---------- */
 #search {

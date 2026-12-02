@@ -420,6 +420,40 @@ setInterval(async () => {
   previewOpen(files[files.length - 1]);
 }, 1000);
 
+// ---------- keep the Mac awake (screen may sleep) while agents work ----------
+const awakeBtn = $("btn-awake");
+let awakeUntil = 0;
+function drawAwake() {
+  const left = awakeUntil - Date.now() / 1000;
+  const on = left > 0;
+  const h = Math.floor(left / 3600), m = Math.ceil((left % 3600) / 60);
+  awakeBtn.classList.toggle("on", on);
+  awakeBtn.querySelector("span")!.textContent = !on ? "Keep Awake" : `Awake ${h ? `${h}h ` : ""}${m === 60 ? "" : `${m}m`}`.trim();
+}
+async function keepAwake(minutes: number) {
+  try {
+    awakeUntil = minutes ? await invoke<number>("awake_start", { minutes }) : (await invoke("awake_stop"), 0);
+  } catch (e) { message(String(e), { title: "Could not keep the Mac awake", kind: "error" }); awakeUntil = 0; }
+  updateSettings({ awakeUntil });
+  drawAwake();
+}
+const AWAKE_CHOICES: [string, number][] = [["1 Hour", 60], ["2 Hours", 120], ["4 Hours", 240], ["8 Hours", 480], ["12 Hours", 720]];
+function awakeMenu() {
+  const on = awakeUntil > Date.now() / 1000;
+  void popup([
+    { text: on ? "Keep Awake For (from now)" : "Keep the Mac Awake For", enabled: false },
+    ...AWAKE_CHOICES.map(([text, min]) => ({ text, action: () => void keepAwake(min) })),
+    ...(on ? [null, { text: "Let the Mac Sleep Again", action: () => void keepAwake(0) }] : []),
+  ]);
+}
+awakeBtn.onclick = awakeMenu;
+// After a restart, carry on with whatever time is left.
+if (settings.awakeUntil > Date.now() / 1000 + 60) void keepAwake(Math.min(24 * 60, Math.round((settings.awakeUntil - Date.now() / 1000) / 60)));
+setInterval(async () => {
+  if (awakeUntil) awakeUntil = await invoke<number>("awake_status").catch(() => 0);
+  drawAwake();
+}, 30000);
+
 function closePreview() {
   toggleWide(false);
   if (tabs.active) tabs.active.previewPath = null;
@@ -799,6 +833,8 @@ function commands(): Cmd[] {
     { label: "Find a File…", keys: "⌘O", run: () => findFile() },
     { label: "Review Changes", keys: "⌘⇧G", when: () => settings.gitPanel, run: () => panels.review() },
     { label: "New File", keys: "⌘N", run: () => scratchFile() },
+    ...AWAKE_CHOICES.map(([text, min]) => ({ label: `Keep the Mac Awake for ${text.toLowerCase()}`, run: () => void keepAwake(min) })),
+    { label: "Let the Mac Sleep Again", when: () => awakeUntil > Date.now() / 1000, run: () => void keepAwake(0) },
     { label: "Project Notes", keys: "⌘⇧N", run: () => openNotes() },
     { label: "Query Data…", when: () => settings.dataPanel, run: () => panels.data() },
     { label: "Add Existing Folder as Project…", run: () => void addProject() },

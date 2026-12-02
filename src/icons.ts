@@ -20,6 +20,7 @@ const P: Record<string, string> = {
   queue: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.3 3.2l1 .8-1 .8M2.3 7.2l1 .8-1 .8"/><circle cx="2.8" cy="12" r=".6"/>',
   close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   newfile: '<path d="M9 2H4.5v12h7V4.5z"/><path d="M9 2v2.5h2.5"/><path d="M8 7.5v4M6 9.5h4"/>',
+  awake: '<path d="M3 6.5h8v3.5a3.5 3.5 0 0 1-3.5 3.5h-1A3.5 3.5 0 0 1 3 10z"/><path d="M11 7.5h1a1.75 1.75 0 0 1 0 3.5h-1.2"/><path d="M5.5 2v2M8 2v2"/>',
   plus: '<path d="M8 3.5v9M3.5 8h9"/>',
   claude: '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',
   terminal: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8 10h3"/>',

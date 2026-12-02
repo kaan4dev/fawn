@@ -35,6 +35,8 @@ export interface Settings {
   remoteUntil: number;
   /** Activate the project's .venv in new terminals. */
   autoVenv: boolean;
+  /** Seconds since the epoch until which Fawn keeps the Mac awake (0: off); survives a restart. */
+  awakeUntil: number;
   /** Files that a terminal program `open`s (an agent showing you its work) appear in the preview. */
   catchOpen: boolean;
   /** SQL data panel (⌘K › Query Data, or right-click a CSV, Excel or SQLite file). */
@@ -65,6 +67,7 @@ const DEFAULTS: Settings = {
   remoteUntil: 0,
   autoVenv: true,
   catchOpen: true,
+  awakeUntil: 0,
   dataPanel: false,
 };
 

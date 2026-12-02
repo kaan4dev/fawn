@@ -1,4 +1,5 @@
 mod attach;
+mod awake;
 mod convert;
 mod data;
 mod fs;
@@ -47,6 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(pty::Ptys::default())
+        .manage(awake::Awake::default())
         .manage(remote::Remote::default())
         // Custom menu: keeps Edit (copy/paste needs it in a webview) but drops the
         // default Cmd+W "Close Window" so Cmd+W can close a terminal tab instead.
@@ -159,6 +161,9 @@ pub fn run() {
             sessions::agent_sessions,
             sessions::agent_turn,
             inbox::open_inbox_take,
+            awake::awake_start,
+            awake::awake_stop,
+            awake::awake_status,
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,
