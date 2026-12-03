@@ -15,6 +15,18 @@ Projects run across the top. Each one keeps its own terminals, its own Claude an
 
 ## Install
 
+With [Homebrew](https://brew.sh):
+
+```sh
+brew tap kaan4dev/fawn https://github.com/kaan4dev/fawn
+brew trust kaan4dev/fawn
+brew install --cask kaan4dev/fawn/fawn
+```
+
+Homebrew asks you to trust a tap it does not ship itself, once. The cask installs the latest release and clears macOS's download flag so Fawn opens the first time. Fawn then updates itself; `brew uninstall --cask fawn` removes it.
+
+Or by hand:
+
 1. Download `Fawn_x.y.z_aarch64.dmg` from the [latest release](https://github.com/kaan4dev/fawn/releases/latest).
 2. Open it and drag **Fawn** to **Applications**.
 3. The first time, right-click Fawn in Applications and choose **Open**. macOS asks because Fawn is not notarized (notarization requires a paid Apple account, and Fawn stays free). If macOS still refuses, run once:
