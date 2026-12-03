@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.2
+
+Phone control, after a review by someone trying to break it (details in docs/phone-security.md):
+- Fawn has its own small HTTP server for phone control, with limits on connections, time and size. Before, one request without the pairing key could crash Fawn, and half-sent requests or idle connections could freeze phone control.
+- A queue started from the phone pauses at the time limit too; requests on their way when phone control turns off do nothing.
+- Sessions end after 30 minutes without use by the wall clock, also while the Mac sleeps.
+- The Tailscale address comes from Tailscale itself; another VPN is never taken for it. Plain Wi-Fi mode is gone.
+- Requests without a key no longer count towards the lockout, so a web page cannot lock your phone out.
+- Text sent from the phone is always stripped of control characters; the activity log lists only actions that happened; at most 100 phone photos are kept, for a week.
+- A notification when phone control comes back on after Fawn restarts.
+
 ## 0.12.1
 
 Fixes from an independent security review of everything added since 0.8.2 (details in docs/phone-security.md):

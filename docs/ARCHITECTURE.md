@@ -103,7 +103,7 @@ When a terminal starts in a project with a `.venv`, `pty.rs` points zsh at `venv
 
 ## Phone control
 
-`remote/mod.rs` runs a small HTTP server (tiny_http) on port 47110 when turned on. It serves `remote/phone.html` and relays authenticated `POST /api` requests to the webview as a `remote-request` event; `main.ts` answers with `remote_respond`. The allowed actions are fixed: `state`, `tail`, `send`, `key`, `command`, `agent`, `choose`, `queue`, `queue-add`, `queue-start`, `queue-pause` and `photo` (saved by Rust, then typed as a path).
+`remote/mod.rs` runs a small HTTP server of its own (`remote/http.rs`: connection, time and size limits, no keep-alive) on port 47110 of the Tailscale address when turned on. It serves `remote/phone.html` and relays authenticated `POST /api` requests to the webview as a `remote-request` event; `main.ts` answers with `remote_respond`. The allowed actions are fixed: `state`, `tail`, `send`, `key`, `command`, `agent`, `choose`, `queue`, `queue-add`, `queue-start`, `queue-pause` and `photo` (saved by Rust, then typed as a path).
 
 ## Releases and updates
 

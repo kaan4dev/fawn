@@ -135,7 +135,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 
 ## Privacy
 
-Fawn makes one kind of network request: on launch it asks GitHub whether a newer release exists. If you turn on phone control, Fawn also listens on port 47110 of your local network for your paired phone. Notes and your saved session are stored on your Mac, in `~/Library/Application Support/dev.kaan4.fawn`. If you keep "Copy project notes to Apple Notes" on, notes also go to Apple Notes and, through it, to your iCloud. Nothing is collected or sent anywhere else.
+Fawn makes one kind of network request: on launch it asks GitHub whether a newer release exists. If you turn on phone control, Fawn also listens on port 47110 of its Tailscale address (no other network) for your paired phone. Notes and your saved session are stored on your Mac, in `~/Library/Application Support/dev.kaan4.fawn`. If you keep "Copy project notes to Apple Notes" on, notes also go to Apple Notes and, through it, to your iCloud. Nothing is collected or sent anywhere else.
 
 ## Build from source
 

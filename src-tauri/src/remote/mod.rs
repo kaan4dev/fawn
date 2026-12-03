@@ -3,12 +3,15 @@
 //! explicitly allowed), every request needs the 256-bit pairing key, every session starts with a
 //! PIN (5 wrong PINs turn phone control off), sessions and the whole feature expire, other web
 //! sites are refused by Host, and only a fixed set of actions exists. Every action is reported
-//! to the webview, which logs it and notifies the Mac.
+//! to the webview, which logs it and notifies the Mac. The HTTP layer (`http.rs`) is Fawn's
+//! own, with explicit limits on connections, time and size.
+mod http;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -31,7 +34,7 @@ pub struct Remote {
 }
 
 struct Running {
-    server: Arc<tiny_http::Server>,
+    server: Arc<http::Stopper>,
     token: String,
     awake: Option<std::process::Child>,
     address: String,
@@ -42,7 +45,7 @@ struct Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(c) = self.awake.as_mut() { let _ = c.kill(); let _ = c.wait(); }
-        self.server.unblock();
+        self.server.stop();
     }
 }
 
@@ -84,34 +87,37 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// This Mac's Tailscale address (100.64.0.0/10 on a tunnel interface), if Tailscale is running.
+/// This Mac's Tailscale address, if Tailscale is running: what Tailscale itself reports, and
+/// only if that address is really on a tunnel interface. Another VPN's 100.64.0.0/10 address
+/// (Cloudflare WARP, for one) is never taken for Tailscale. Cached for 10 seconds.
 pub fn tailscale_ip() -> Option<String> {
-    let out = std::process::Command::new("/sbin/ifconfig").output().ok()?;
-    parse_tailscale(&String::from_utf8_lossy(&out.stdout))
+    static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+    if let Some((at, ip)) = CACHE.lock().unwrap().as_ref() && at.elapsed() < Duration::from_secs(10) { return ip.clone(); }
+    let ip = (|| {
+        let cli = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
+            .into_iter().find(|p| std::path::Path::new(p).is_file())?;
+        let out = std::process::Command::new(cli).args(["ip", "-4"]).output().ok().filter(|o| o.status.success())?;
+        let ip = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+        let ifc = std::process::Command::new("/sbin/ifconfig").output().ok()?;
+        tunnel_addresses(&String::from_utf8_lossy(&ifc.stdout)).contains(&ip).then_some(ip)
+    })();
+    *CACHE.lock().unwrap() = Some((Instant::now(), ip.clone()));
+    ip
 }
 
-/// Only addresses on a tunnel interface (utun*) count: some Wi-Fi networks also hand out
-/// 100.64.0.0/10 addresses, and those must never be mistaken for Tailscale.
-pub fn parse_tailscale(ifconfig: &str) -> Option<String> {
+/// 100.64.0.0/10 addresses on tunnel interfaces (utun*). Some Wi-Fi networks also hand out
+/// such addresses on en0; those never count.
+pub fn tunnel_addresses(ifconfig: &str) -> Vec<String> {
     let mut iface = "";
+    let mut out = vec![];
     for line in ifconfig.lines() {
         if !line.starts_with(char::is_whitespace) { iface = line.split(':').next().unwrap_or(""); continue; }
         if !iface.starts_with("utun") { continue; }
         let Some(ip) = line.trim().strip_prefix("inet ").and_then(|r| r.split_whitespace().next()) else { continue };
         let p: Vec<u8> = ip.split('.').filter_map(|x| x.parse().ok()).collect();
-        if p.len() == 4 && p[0] == 100 && (64..128).contains(&p[1]) { return Some(ip.to_string()); }
+        if p.len() == 4 && p[0] == 100 && (64..128).contains(&p[1]) { out.push(ip.to_string()); }
     }
-    None
-}
-
-fn lan_ip() -> Option<String> {
-    for iface in ["en0", "en1", "en2"] {
-        if let Ok(o) = std::process::Command::new("/usr/sbin/ipconfig").args(["getifaddr", iface]).output() {
-            let ip = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if !ip.is_empty() { return Some(ip); }
-        }
-    }
-    None
+    out
 }
 
 fn qr_svg(text: &str) -> Option<String> {
@@ -169,7 +175,8 @@ pub enum Gate { Page, Forbidden, Unauthorized, LockedOut, Pin, NeedPin, Api }
 /// A session ends 12 hours after the PIN, or after 30 minutes without use.
 const IDLE_MINUTES: u64 = 30;
 
-pub struct Session { created: Instant, used: Instant }
+/// Wall-clock seconds: an `Instant` stops while the Mac sleeps, which would stretch the limits.
+pub struct Session { created: u64, used: u64 }
 
 pub struct Shield {
     token: String,
@@ -189,7 +196,8 @@ impl Shield {
         if method != "POST" || !same(key, &self.token) { return Gate::Unauthorized; }
         if url == "/pin" { return Gate::Pin; }
         if url != "/api" { return Gate::Unauthorized; }
-        let live = self.sessions.get(session).is_some_and(|s| s.created.elapsed() < Duration::from_secs(SESSION_HOURS * 3600) && s.used.elapsed() < Duration::from_secs(IDLE_MINUTES * 60));
+        let t = now();
+        let live = self.sessions.get(session).is_some_and(|s| t.saturating_sub(s.created) < SESSION_HOURS * 3600 && t.saturating_sub(s.used) < IDLE_MINUTES * 60);
         if live { Gate::Api } else { Gate::NeedPin }
     }
 
@@ -244,23 +252,24 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>, opts: StartOpts) -
     if stored_pin().is_none() { return Err("Set a 6-digit PIN first.".into()); }
     // Always a deadline, at most 24 hours ahead.
     if opts.until <= now() || opts.until > now() + 24 * 3600 + 120 { return Err("Choose how long phone control should stay on (up to 24 hours).".into()); }
-    let (address, via) = match (tailscale_ip(), opts.wifi) {
-        (Some(ip), _) => (ip, "tailscale"),
-        (None, true) => (lan_ip().ok_or("This Mac is not on a network.")?, "wifi"),
-        (None, false) => return Err("Tailscale is not running on this Mac. Start Tailscale, or allow Wi-Fi in Settings.".into()),
-    };
+    // Tailscale only: plain Wi-Fi is unencrypted, and a page served at the same address on
+    // another network could read what the phone stored.
+    let _ = opts.wifi;
+    let (address, via) = (tailscale_ip().ok_or("Tailscale is not running on this Mac. Open Tailscale, sign in, then try again.")?, "tailscale");
     // Bind to that one address only: other networks this Mac is on cannot even connect.
-    let server = Arc::new(tiny_http::Server::http((address.as_str(), PORT)).map_err(|e| format!("Could not open port {PORT}: {e}"))?);
+    let server = http::Server::bind(&address, PORT).map_err(|e| format!("Could not open port {PORT}: {e}"))?;
+    let alive = server.stopper.alive();
     let token = pairing_token();
     let awake = opts.keep_awake.then(|| std::process::Command::new("/usr/bin/caffeinate")
         .args(["-i", "-s", "-w", &std::process::id().to_string()]).spawn().ok()).flatten();
-    *state.inner.lock().unwrap() = Some(Running { server: server.clone(), token: token.clone(), awake, address, via, until: opts.until });
+    *state.inner.lock().unwrap() = Some(Running { server: server.stopper.clone(), token: token.clone(), awake, address, via, until: opts.until });
     let generation = state.generation.load(Ordering::SeqCst);
     let hooks = app_hooks(app.clone(), state.pending.clone());
     let pin = stored_pin();
     let bound = state.inner.lock().unwrap().as_ref().map(|r| r.address.clone()).unwrap_or_default();
     let until = opts.until;
-    std::thread::spawn(move || serve(server, token, bound, until, pin, hooks));
+    let rx = server.rx;
+    std::thread::spawn(move || serve(rx, alive, token, bound, until, pin, hooks));
     {
         // Turn off at the deadline, unless phone control was restarted or stopped meanwhile.
         let app3 = app.clone();
@@ -283,7 +292,7 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>, opts: StartOpts) -
 #[tauri::command]
 pub fn remote_reset(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
     let _ = security_framework::passwords::delete_generic_password(KEYCHAIN, "phone-pairing");
-    let running = state.inner.lock().unwrap().as_ref().map(|r| StartOpts { keep_awake: r.awake.is_some(), wifi: r.via == "wifi", until: r.until });
+    let running = state.inner.lock().unwrap().as_ref().map(|r| StartOpts { keep_awake: r.awake.is_some(), wifi: false, until: r.until });
     match running { Some(o) => remote_start(app, state, o), None => Ok(remote_info(state)) }
 }
 
@@ -299,20 +308,16 @@ pub fn remote_respond(state: State<'_, Remote>, id: u64, status: u16, body: Stri
 struct Req { action: String, #[serde(default)] body: serde_json::Value }
 
 /// Saves a photo sent by the phone and returns its path.
-pub type PhotoHook = Box<dyn Fn(&serde_json::Value) -> Result<String, String> + Send>;
+pub type PhotoHook = Box<dyn Fn(&serde_json::Value) -> Result<String, String> + Send + Sync>;
 
 /// What the server needs from the app; swapped for fakes in the attack tests.
 pub struct Hooks {
-    pub event: Box<dyn Fn(&'static str, String) + Send>,
+    pub event: Box<dyn Fn(&'static str, String) + Send + Sync>,
     /// Relay an allowed action to the webview and wait for its answer.
-    pub ask: Box<dyn Fn(String, String) -> (u16, String) + Send>,
+    pub ask: Box<dyn Fn(String, String) -> (u16, String) + Send + Sync>,
     pub photo: PhotoHook,
     /// Turn phone control off (after too many wrong PINs).
-    pub stop: Box<dyn Fn() + Send>,
-}
-
-fn header(req: &tiny_http::Request, name: &'static str) -> String {
-    req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string()).unwrap_or_default()
+    pub stop: Box<dyn Fn() + Send + Sync>,
 }
 
 fn app_hooks(app: AppHandle, pending: Pending) -> Hooks {
@@ -334,84 +339,120 @@ fn app_hooks(app: AppHandle, pending: Pending) -> Hooks {
     }
 }
 
-pub fn serve(server: Arc<tiny_http::Server>, token: String, host: String, until: u64, pin: Option<(String, String)>, hooks: Hooks) {
-    // Counted for the server's whole life: a correct PIN does not reset it.
-    let mut pin_failures = 0u32;
-    let mut shield = Shield { token, host, sessions: HashMap::new(), failures: HashMap::new() };
-    let event = |kind: &'static str, detail: String| (hooks.event)(kind, detail);
-    for mut req in server.incoming_requests() {
-        let json = |status: u16, body: String| tiny_http::Response::from_string(body).with_status_code(status)
-            .with_header("Content-Type: application/json".parse::<tiny_http::Header>().unwrap())
-            .with_header("Cache-Control: no-store".parse::<tiny_http::Header>().unwrap());
-        if now() >= until {
-            let _ = req.respond(json(410, r#"{"error":"Phone control has turned off on the Mac."}"#.into()));
-            (hooks.stop)();
-            break;
-        }
-        let ip = req.remote_addr().map(|a| a.ip()).unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
-        let method = req.method().as_str().to_string();
-        let gate = shield.decide(ip, &header(&req, "Host"), req.url(), &method, &header(&req, "X-Fawn-Token"), &header(&req, "X-Fawn-Session"));
-        match gate {
-            Gate::Forbidden => { let _ = req.respond(json(403, "{}".into())); continue; }
-            Gate::LockedOut => { let _ = req.respond(json(429, r#"{"error":"Too many attempts. Wait a minute."}"#.into())); continue; }
-            Gate::Unauthorized => {
-                if shield.failed(ip) { event("rejected", format!("Refused a request without the pairing key from {ip}.")); }
-                let _ = req.respond(json(401, r#"{"error":"Pair again: scan the code in Fawn's Settings."}"#.into()));
-                continue;
-            }
-            // Answer before reading any body: nothing more happens without a PIN session.
-            Gate::NeedPin => { let _ = req.respond(json(401, r#"{"error":"Enter your PIN.","pin":true}"#.into())); continue; }
-            Gate::Page => {
-                let _ = req.respond(tiny_http::Response::from_string(PAGE)
-                    .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap())
-                    .with_header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse::<tiny_http::Header>().unwrap())
-                    .with_header("X-Frame-Options: DENY".parse::<tiny_http::Header>().unwrap())
-                    .with_header("Referrer-Policy: no-referrer".parse::<tiny_http::Header>().unwrap()));
-                continue;
-            }
-            _ => {}
-        }
-        let mut raw = String::new();
-        let limit = if gate == Gate::Pin { 1024 } else { 16 * 1024 * 1024 };
-        if req.as_reader().take(limit).read_to_string(&mut raw).is_err() { let _ = req.respond(json(400, "{}".into())); continue; }
-        if gate == Gate::Pin {
-            let entered = serde_json::from_str::<serde_json::Value>(&raw).ok().and_then(|v| v["pin"].as_str().map(str::to_string)).unwrap_or_default();
-            let ok = pin.as_ref().is_some_and(|(salt, hash)| valid_pin(&entered) && same(&pin_hash(salt, &entered), hash));
-            if ok {
-                let session = random_token();
-                shield.sessions.retain(|_, s| s.created.elapsed() < Duration::from_secs(SESSION_HOURS * 3600));
-                shield.sessions.insert(session.clone(), Session { created: Instant::now(), used: Instant::now() });
-                event("paired", "A phone unlocked phone control with the PIN.".into());
-                let _ = req.respond(json(200, serde_json::json!({ "session": session }).to_string()));
-            } else {
-                pin_failures += 1;
-                let left = MAX_PIN_FAILURES.saturating_sub(pin_failures);
-                event("pin-failed", format!("Wrong PIN entered on a phone ({pin_failures} of {MAX_PIN_FAILURES})."));
-                if left == 0 {
-                    // Shut the door first, then tell the phone: nothing can slip in between.
-                    (hooks.stop)();
-                    event("locked", "Phone control turned off after 5 wrong PINs. Turn it on again in Settings when you are sure it was you.".into());
-                    let _ = req.respond(json(403, r#"{"error":"Too many wrong PINs. Phone control is now off on the Mac."}"#.into()));
-                    break;
-                }
-                let _ = req.respond(json(401, serde_json::json!({ "error": format!("Wrong PIN. {left} tries left before phone control turns off."), "pin": true }).to_string()));
-            }
-            continue;
-        }
-        if let Some(s) = shield.sessions.get_mut(&header(&req, "X-Fawn-Session")) { s.used = Instant::now(); }
+fn json(req: http::Request, status: u16, body: &str) {
+    req.respond(status, "application/json", &[("Cache-Control", "no-store")], body.as_bytes());
+}
 
-        let Ok(mut parsed) = serde_json::from_str::<Req>(&raw) else { let _ = req.respond(json(400, "{}".into())); continue; };
-        const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo"];
-        if !ALLOWED.contains(&parsed.action.as_str()) { let _ = req.respond(json(400, "{}".into())); continue; }
-        if parsed.action == "photo" {
-            match (hooks.photo)(&parsed.body) {
-                Ok(path) => { parsed.action = "attach".into(); parsed.body = serde_json::json!({ "key": parsed.body.get("key"), "path": path }); }
-                Err(e) => { let _ = req.respond(json(400, serde_json::json!({ "error": e }).to_string())); continue; }
-            }
-        }
-        let (status, body) = (hooks.ask)(parsed.action, parsed.body.to_string());
-        let _ = req.respond(json(status, body));
+/// What every request of one server run shares. Locked only for decisions, never while
+/// reading a body or waiting for the app, so a slow client cannot hold up anyone else.
+struct Shared { shield: Shield, pin_failures: u32, over: bool }
+
+struct Ctx { shared: Mutex<Shared>, alive: Arc<AtomicBool>, until: u64, pin: Option<(String, String)>, hooks: Hooks }
+
+impl Ctx {
+    /// Stop for good (lockout or deadline): later requests are refused even if still queued.
+    fn end(&self) { self.shared.lock().unwrap().over = true; (self.hooks.stop)(); }
+    fn on(&self) -> bool { self.alive.load(Ordering::SeqCst) && !self.shared.lock().unwrap().over }
+}
+
+pub fn serve(rx: std::sync::mpsc::Receiver<http::Request>, alive: Arc<AtomicBool>, token: String, host: String, until: u64, pin: Option<(String, String)>, hooks: Hooks) {
+    // PIN failures are counted for the server's whole life: a correct PIN does not reset them.
+    let ctx = Arc::new(Ctx {
+        shared: Mutex::new(Shared { shield: Shield { token, host, sessions: HashMap::new(), failures: HashMap::new() }, pin_failures: 0, over: false }),
+        alive, until, pin, hooks,
+    });
+    // Each request runs on its own thread; their number is bounded by the connection limits.
+    for req in rx.iter() {
+        if !ctx.on() { break; }
+        let ctx = ctx.clone();
+        std::thread::spawn(move || handle(&ctx, req));
     }
+}
+
+fn handle(ctx: &Ctx, mut req: http::Request) {
+    let event = |kind: &'static str, detail: String| (ctx.hooks.event)(kind, detail);
+    // Turned off (or restarted) on the Mac: nothing queued before that is handled.
+    if !ctx.on() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
+    if now() >= ctx.until {
+        json(req, 410, r#"{"error":"Phone control has turned off on the Mac."}"#);
+        ctx.end();
+        event("expired", "Phone control turned itself off at the time you set.".into());
+        return;
+    }
+    let ip = req.ip;
+    let key = req.header("X-Fawn-Token").to_string();
+    let gate = ctx.shared.lock().unwrap().shield.decide(ip, req.header("Host"), &req.url, &req.method, &key, req.header("X-Fawn-Session"));
+    match gate {
+        Gate::Forbidden => return json(req, 403, "{}"),
+        Gate::LockedOut => return json(req, 429, r#"{"error":"Too many attempts. Wait a minute."}"#),
+        Gate::Unauthorized => {
+            // Only a wrong key counts towards the limit: requests without one (any web page
+            // can send those) must not lock the real phone out.
+            if !key.is_empty() && ctx.shared.lock().unwrap().shield.failed(ip) { event("rejected", format!("Refused a request with a wrong pairing key from {ip}.")); }
+            return json(req, 401, r#"{"error":"Pair again: scan the code in Fawn's Settings."}"#);
+        }
+        // Answer before reading any body: nothing more happens without a PIN session.
+        Gate::NeedPin => return json(req, 401, r#"{"error":"Enter your PIN.","pin":true}"#),
+        Gate::Page => {
+            return req.respond(200, "text/html; charset=utf-8", &[
+                ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+                ("X-Frame-Options", "DENY"),
+                ("Referrer-Policy", "no-referrer"),
+                ("Cache-Control", "no-store"),
+            ], PAGE.as_bytes());
+        }
+        _ => {}
+    }
+    let limit = if gate == Gate::Pin { 1024 } else { 16 * 1024 * 1024 };
+    let Some(raw) = req.body(limit).and_then(|b| String::from_utf8(b).ok()) else { return json(req, 413, "{}") };
+    if gate == Gate::Pin {
+        let entered = serde_json::from_str::<serde_json::Value>(&raw).ok().and_then(|v| v["pin"].as_str().map(str::to_string)).unwrap_or_default();
+        // Checked and counted under the lock: guesses sent in parallel are still counted one by one.
+        let mut sh = ctx.shared.lock().unwrap();
+        if sh.over || !ctx.alive.load(Ordering::SeqCst) { drop(sh); return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
+        let ok = ctx.pin.as_ref().is_some_and(|(salt, hash)| valid_pin(&entered) && same(&pin_hash(salt, &entered), hash));
+        if ok {
+            let session = random_token();
+            let t = now();
+            sh.shield.sessions.retain(|_, s| t.saturating_sub(s.created) < SESSION_HOURS * 3600);
+            sh.shield.sessions.insert(session.clone(), Session { created: t, used: t });
+            drop(sh);
+            event("paired", "A phone unlocked phone control with the PIN.".into());
+            return json(req, 200, &serde_json::json!({ "session": session }).to_string());
+        }
+        sh.pin_failures += 1;
+        let n = sh.pin_failures;
+        let left = MAX_PIN_FAILURES.saturating_sub(n);
+        if left == 0 { sh.over = true; }
+        drop(sh);
+        event("pin-failed", format!("Wrong PIN entered on a phone ({n} of {MAX_PIN_FAILURES})."));
+        if left == 0 {
+            // Shut the door first, then tell the phone: nothing can slip in between.
+            ctx.end();
+            event("locked", "Phone control turned off after 5 wrong PINs. Turn it on again in Settings when you are sure it was you.".into());
+            return json(req, 403, r#"{"error":"Too many wrong PINs. Phone control is now off on the Mac."}"#);
+        }
+        return json(req, 401, &serde_json::json!({ "error": format!("Wrong PIN. {left} tries left before phone control turns off."), "pin": true }).to_string());
+    }
+    {
+        let session = req.header("X-Fawn-Session").to_string();
+        let mut sh = ctx.shared.lock().unwrap();
+        if let Some(s) = sh.shield.sessions.get_mut(&session) { s.used = now(); }
+    }
+
+    let Ok(mut parsed) = serde_json::from_str::<Req>(&raw) else { return json(req, 400, "{}") };
+    const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo"];
+    if !ALLOWED.contains(&parsed.action.as_str()) { return json(req, 400, "{}"); }
+    if parsed.action == "photo" {
+        match (ctx.hooks.photo)(&parsed.body) {
+            Ok(path) => { parsed.action = "attach".into(); parsed.body = serde_json::json!({ "key": parsed.body.get("key"), "path": path }); }
+            Err(e) => return json(req, 400, &serde_json::json!({ "error": e }).to_string()),
+        }
+    }
+    // Reading the body took time: check again that phone control is still on.
+    if !ctx.on() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
+    let (status, body) = (ctx.hooks.ask)(parsed.action, parsed.body.to_string());
+    json(req, status, &body);
 }
 
 /// A photo from the phone: base64 JPEG/PNG/HEIC, at most 12 MB, into Fawn's attachments folder.
@@ -424,6 +465,14 @@ fn save_photo(app: &AppHandle, body: &serde_json::Value) -> Result<String, Strin
     let ext = photo_ext(&bytes).ok_or("Only JPEG, PNG and HEIC photos can be sent.")?;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("attachments");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Photos from the phone go after a week, and at most 100 are kept: no filling the disk.
+    let mut photos: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir).map(|rd| rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("phone-"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect()).unwrap_or_default();
+    photos.sort();
+    let week = std::time::SystemTime::now() - Duration::from_secs(7 * 24 * 3600);
+    photos.retain(|(t, p)| if *t < week { std::fs::remove_file(p).is_err() } else { true });
+    if photos.len() >= 100 { return Err("100 photos from the phone are waiting in Fawn's attachments folder. Delete some, or wait a week.".into()); }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let path = dir.join(format!("phone-{stamp}-{}.{ext}", &random_token()[..8]));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -446,7 +495,7 @@ mod tests {
 
     fn shield() -> Shield {
         let mut s = Shield { token: "k".repeat(64), host: "100.101.7.12".into(), sessions: HashMap::new(), failures: HashMap::new() };
-        s.sessions.insert("good".into(), Session { created: Instant::now(), used: Instant::now() });
+        s.sessions.insert("good".into(), Session { created: now(), used: now() });
         s
     }
 
@@ -472,10 +521,9 @@ mod tests {
         let mut s = shield();
         let key = "k".repeat(64);
         let h = "100.101.7.12:47110";
-        let long_ago = Instant::now() - Duration::from_secs(SESSION_HOURS * 3600 + 1);
-        s.sessions.insert("old".into(), Session { created: long_ago, used: Instant::now() });
+        s.sessions.insert("old".into(), Session { created: now() - SESSION_HOURS * 3600 - 1, used: now() });
         assert_eq!(s.decide(IP, h, "/api", "POST", &key, "old"), Gate::NeedPin, "12 hours after the PIN");
-        s.sessions.insert("idle".into(), Session { created: Instant::now(), used: Instant::now() - Duration::from_secs(IDLE_MINUTES * 60 + 1) });
+        s.sessions.insert("idle".into(), Session { created: now(), used: now() - IDLE_MINUTES * 60 - 1 });
         assert_eq!(s.decide(IP, h, "/api", "POST", &key, "idle"), Gate::NeedPin, "30 idle minutes");
         let noisy = std::net::IpAddr::V4(std::net::Ipv4Addr::new(100, 99, 0, 1));
         s.failures.insert(noisy, vec![Instant::now(); 21]);
@@ -516,9 +564,9 @@ mod tests {
     #[test]
     fn finds_tailscale_address() {
         let ifc = "lo0: flags\n\tinet 127.0.0.1 netmask 0xff000000\nen0: flags\n\tinet 192.168.1.20 netmask\nutun4: flags\n\tinet 100.101.7.12 --> 100.101.7.12 netmask 0xffffffff\n";
-        assert_eq!(parse_tailscale(ifc).as_deref(), Some("100.101.7.12"));
-        assert_eq!(parse_tailscale("utun1: flags\n\tinet 100.20.0.1 netmask"), None, "outside 100.64.0.0/10");
-        assert_eq!(parse_tailscale("en0: flags\n\tinet 100.72.4.9 netmask 0xffff0000\n"), None, "carrier-grade NAT on Wi-Fi is not Tailscale");
+        assert_eq!(tunnel_addresses(ifc), ["100.101.7.12"]);
+        assert!(tunnel_addresses("utun1: flags\n\tinet 100.20.0.1 netmask").is_empty(), "outside 100.64.0.0/10");
+        assert!(tunnel_addresses("en0: flags\n\tinet 100.72.4.9 netmask 0xffff0000\n").is_empty(), "carrier-grade NAT on Wi-Fi is not Tailscale");
     }
 
     #[test]
@@ -541,12 +589,16 @@ mod tests {
 mod attacks {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use std::io::Write;
 
-    struct Target { base: String, key: String, asked: Arc<AtomicUsize>, events: Arc<Mutex<Vec<&'static str>>>, stopped: Arc<AtomicUsize> }
+    struct Target { base: String, addr: std::net::SocketAddr, key: String, asked: Arc<AtomicUsize>, events: Arc<Mutex<Vec<&'static str>>>, stopped: Arc<AtomicUsize>, stopper: Arc<http::Stopper> }
 
-    fn start() -> Target {
-        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
-        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    fn start() -> Target { start_until(now() + 3600) }
+
+    fn start_until(until: u64) -> Target {
+        let server = http::Server::bind("127.0.0.1", 0).unwrap();
+        let addr = server.local_addr();
+        let base = format!("http://{addr}");
         let key = random_token();
         let salt = "testsalt".to_string();
         let pin = Some((salt.clone(), pin_hash(&salt, "482913")));
@@ -554,16 +606,33 @@ mod attacks {
         let events = Arc::new(Mutex::new(vec![]));
         let stopped = Arc::new(AtomicUsize::new(0));
         let (a, e, st) = (asked.clone(), events.clone(), stopped.clone());
-        let srv = server.clone();
+        let stopper = server.stopper.clone();
+        let sp = stopper.clone();
         let hooks = Hooks {
             event: Box::new(move |k, _| e.lock().unwrap().push(k)),
             ask: Box::new(move |_, _| { a.fetch_add(1, Ordering::SeqCst); (200, "{}".into()) }),
             photo: Box::new(|_| Err("no photos in tests".into())),
-            stop: Box::new(move || { st.fetch_add(1, Ordering::SeqCst); srv.unblock(); }),
+            stop: Box::new(move || { st.fetch_add(1, Ordering::SeqCst); sp.stop(); }),
         };
         let k = key.clone();
-        std::thread::spawn(move || serve(server, k, "127.0.0.1".into(), now() + 3600, pin, hooks));
-        Target { base, key, asked, events, stopped }
+        let (rx, alive) = (server.rx, stopper.alive());
+        std::thread::spawn(move || serve(rx, alive, k, "127.0.0.1".into(), until, pin, hooks));
+        Target { base, addr, key, asked, events, stopped, stopper }
+    }
+
+    /// Send raw bytes and return what came back (empty when the server closed the connection).
+    fn raw(t: &Target, bytes: &[u8]) -> String {
+        use std::io::{Read, Write};
+        let mut c = std::net::TcpStream::connect(t.addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        let _ = c.write_all(bytes);
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        out
+    }
+
+    fn page_works(t: &Target) -> bool {
+        ureq::get(&format!("{}/", t.base)).timeout(Duration::from_secs(3)).call().is_ok_and(|r| r.status() == 200)
     }
 
     fn post(t: &Target, path: &str, key: &str, session: &str, body: &str, host: Option<&str>) -> (u16, String) {
@@ -637,5 +706,84 @@ mod attacks {
         assert_eq!(post(&t, "/api/../pin", &t.key, &s, "{}", None).0, 401);
         let get = ureq::get(&format!("{}/api", t.base)).set("X-Fawn-Token", &t.key).set("X-Fawn-Session", &s).call();
         assert!(matches!(get, Err(ureq::Error::Status(401, _))), "GET is not an API method");
+    }
+
+    #[test]
+    fn a_huge_declared_body_cannot_crash_or_stall_the_server() {
+        let t = start();
+        // Without the key, with a length no one could allocate: answered, nothing buffered.
+        let out = raw(&t, b"POST /api HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1000000000000000\r\n\r\nxx");
+        assert!(out.starts_with("HTTP/1.1 401"), "{out}");
+        // With the key but no session: same.
+        let req = format!("POST /api HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Fawn-Token: {}\r\nContent-Length: 1000000000000000\r\n\r\n", t.key);
+        assert!(raw(&t, req.as_bytes()).starts_with("HTTP/1.1 401"));
+        // With a session, the body limit refuses it before reading.
+        let s = session(&t);
+        let req = format!("POST /api HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Fawn-Token: {}\r\nX-Fawn-Session: {s}\r\nContent-Length: 1000000000000000\r\n\r\n", t.key);
+        assert!(raw(&t, req.as_bytes()).starts_with("HTTP/1.1 413"));
+        assert!(page_works(&t), "still serving");
+        assert_eq!(t.asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn stalled_and_flooding_connections_do_not_freeze_it() {
+        let t = start();
+        // A head that never ends, and a body that never comes: other requests go on.
+        let mut slow = std::net::TcpStream::connect(t.addr).unwrap();
+        slow.write_all(b"POST /api HTTP/1.1\r\nContent-Length: 100000000\r\n").unwrap();
+        let mut slow2 = std::net::TcpStream::connect(t.addr).unwrap();
+        slow2.write_all(format!("POST /pin HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Fawn-Token: {}\r\nContent-Length: 500\r\n\r\n", t.key).as_bytes()).unwrap();
+        let started = Instant::now();
+        assert!(page_works(&t), "not blocked by a half-sent request");
+        // Many idle connections from one address: the extra ones are closed, the server lives.
+        let idle: Vec<_> = (0..40).filter_map(|_| std::net::TcpStream::connect(t.addr).ok()).collect();
+        std::thread::sleep(Duration::from_millis(400));
+        drop(idle);
+        drop(slow);
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(page_works(&t), "serving again once the flood is gone");
+        assert!(started.elapsed() < Duration::from_secs(25), "{:?}", started.elapsed());
+        drop(slow2);
+    }
+
+    #[test]
+    fn odd_framing_is_refused() {
+        let t = start();
+        let out = raw(&t, b"POST /pin HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n");
+        assert!(out.starts_with("HTTP/1.1 411"), "{out}");
+        let long = format!("GET / HTTP/1.1\r\nX-Long: {}\r\n\r\n", "a".repeat(20_000));
+        assert!(!raw(&t, long.as_bytes()).starts_with("HTTP/1.1 200"), "oversized head");
+        assert!(page_works(&t));
+    }
+
+    #[test]
+    fn at_the_deadline_it_stops_and_says_so() {
+        let t = start_until(now() + 1);
+        std::thread::sleep(Duration::from_millis(2100));
+        assert_eq!(post(&t, "/pin", &t.key, "", r#"{"pin":"482913"}"#, None).0, 410);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !t.events.lock().unwrap().contains(&"expired") && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(20)); }
+        assert!(t.events.lock().unwrap().contains(&"expired"), "the app hears it, so phone queues pause");
+        assert_eq!(t.stopped.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn after_turning_off_nothing_waiting_is_handled() {
+        let t = start();
+        let s = session(&t);
+        t.stopper.stop();
+        let act = r#"{"action":"send","body":{"key":1,"text":"x","enter":true}}"#;
+        assert_ne!(post(&t, "/api", &t.key, &s, act, None).0, 200);
+        assert_eq!(t.asked.load(Ordering::SeqCst), 0);
+        // The port is free again right away.
+        assert!(std::net::TcpListener::bind(t.addr).is_ok());
+    }
+
+    #[test]
+    fn requests_without_a_key_do_not_lock_the_phone_out() {
+        let t = start();
+        for _ in 0..30 { post(&t, "/api", "", "", "{}", None); }
+        let s = session(&t);
+        assert_eq!(post(&t, "/api", &t.key, &s, r#"{"action":"state","body":{}}"#, None).0, 200);
     }
 }
