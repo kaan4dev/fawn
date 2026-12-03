@@ -12,24 +12,25 @@ cask "fawn" do
   desc "Light terminal for working across projects with Claude Code and Codex"
   homepage "https://github.com/kaan4dev/fawn"
 
-  auto_updates true
   depends_on arch: :arm64
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Fawn.app"
 
   # Fawn is ad-hoc signed, not notarized (that needs a paid Apple account), so macOS would
   # refuse to open it from a download. This does what the README's manual step does.
-  postflight do
-    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Fawn.app"]
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:           ["-dr", "com.apple.quarantine", "#{appdir}/Fawn.app"],
+        writable_paths: ["#{appdir}/Fawn.app"]
   end
 
   zap trash: [
     "~/Library/Application Support/dev.kaan4.fawn",
     "~/Library/Caches/dev.kaan4.fawn",
     "~/Library/Caches/fawn",
+    "~/Library/Preferences/dev.kaan4.fawn.plist",
     "~/Library/WebKit/dev.kaan4.fawn",
     "~/Library/WebKit/fawn",
-    "~/Library/Preferences/dev.kaan4.fawn.plist",
   ]
 end
