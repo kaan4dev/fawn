@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - The task queue keeps what the agent said at the end of each task: three lines under the task (click for all of it), in "Finished earlier" and as a Result column in `tasks.csv`.
 - When Claude or Codex ends on a question ("Shall I also fix the other two?"), the notification says it is asking you, with the question, on the Mac and by iMessage if that is on. A queued task that ends on a question is marked "Asked" and you are told; the queue goes on.
