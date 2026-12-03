@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Fawn copies your project notes into Apple Notes and sends you iMessages when an agent finishes, if you turn those on.</string>
+  <string>Fawn keeps your to-dos in Reminders, copies your project notes into Apple Notes and sends you iMessages when an agent finishes, if you turn those on.</string>
 </dict>
 </plist>

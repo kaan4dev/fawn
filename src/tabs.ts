@@ -1031,7 +1031,7 @@ export function macEditKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "altKey" |
 export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
-  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue
+  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l", "e"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue, to-dos
   if (e.metaKey && e.key === ";") return true; // prompt library
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");

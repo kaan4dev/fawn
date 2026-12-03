@@ -1,6 +1,7 @@
 mod attach;
 mod awake;
 mod tasklog;
+mod reminders;
 mod convert;
 mod data;
 mod fs;
@@ -143,6 +144,7 @@ pub fn run() {
             convert::native_targets,
             convert::convert_native,
             notes::apple_notes_sync,
+            reminders::reminders,
             quicklook::quicklook,
             remote::remote_start,
             remote::remote_stop,

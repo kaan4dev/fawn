@@ -61,6 +61,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
 - A task queue (⌘⇧L) sends the next prompt each time the agent finishes: leave a list running overnight. "Finished" is read from Claude's and Codex's own session files, so a question for you or a long command never counts as done. Drag waiting tasks to reorder them; every task keeps when it was added and finished, and finished tasks stay listed per project.
+- To-dos (⌘⇧E) live in the Fawn list of Apple Reminders, so they are on your iPhone and ticking one off anywhere shows everywhere. Each to-do is filed under its project; one click sends it to the task queue.
 - When an agent finishes, Fawn lists the files that run changed.
 - Pasting an image or dropping files types their paths.
 - A prompt library (⌘;) keeps your best instructions, with `{{placeholders}}` filled in when you use them.
@@ -104,6 +105,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 | ⌘⇧G | Review changes |
 | ⌘; | Prompt library |
 | ⌘⇧L | Task queue |
+| ⌘⇧E | To-dos |
 | ⌘O | Find a file |
 | ⌘F | Find in terminal |
 | ⌘N | New file (plain text; the name you save it under sets the format) |

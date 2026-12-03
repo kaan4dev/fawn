@@ -17,6 +17,7 @@ const P: Record<string, string> = {
   notes: '<path d="M3.5 1.5h9v13h-9z"/><path d="M6 5h4M6 8h4M6 11h2.5"/>',
   expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"/>',
   key: '<circle cx="5.5" cy="10.5" r="3"/><path d="M7.7 8.3l6-6M11.5 4.5l2 2M10 6l1.5 1.5"/>',
+  todo: '<rect x="2.5" y="2.5" width="4" height="4" rx="1"/><path d="M3.4 4.5l.8.8 1.5-1.6"/><rect x="2.5" y="9.5" width="4" height="4" rx="1"/><path d="M9 4.5h4.5M9 11.5h4.5"/>',
   queue: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.3 3.2l1 .8-1 .8M2.3 7.2l1 .8-1 .8"/><circle cx="2.8" cy="12" r=".6"/>',
   close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   newfile: '<path d="M9 2H4.5v12h7V4.5z"/><path d="M9 2v2.5h2.5"/><path d="M8 7.5v4M6 9.5h4"/>',

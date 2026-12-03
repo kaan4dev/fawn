@@ -583,7 +583,17 @@ Write tests for {{what}}. Use the test setup the project already has and run the
   }
 
   /** Called on every model change; keeps an open queue panel up to date. */
-  const refresh = () => redrawQueue?.();
+  const refresh = () => { redrawQueue?.(); redrawTodos?.(); };
+
+  // ------------------------------------------------------------------ to-dos (Reminders)
+
+  let redrawTodos: (() => void) | null = null;
+  function todos() {
+    d.showCustom("todos:", "To-dos", "Synced with the Fawn list in Reminders", async (host) => {
+      const { buildTodos } = await import("./todos");
+      redrawTodos = buildTodos(host, tabs);
+    });
+  }
 
   // ------------------------------------------------------------------ data (optional)
 
@@ -595,5 +605,5 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
-  return { overview, review, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data };
+  return { overview, review, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data, todos };
 }

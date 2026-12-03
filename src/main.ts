@@ -319,6 +319,7 @@ async function showPreview(path: string | null) {
   else if (path === "prompts:") void panels.editPrompts();
   else if (path.startsWith("queue:")) panels.queue(tabs.tabs.find((t) => `queue:${t.key}` === path) ?? tabs.active);
   else if (path === "new-project:") panels.newProject();
+  else if (path === "todos:") panels.todos();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => {
@@ -332,7 +333,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:)/.test(target)) {
+  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:)/.test(target)) {
     app.classList.remove("no-preview");
     rememberOpen(target);
     tree.select(target);
@@ -353,6 +354,7 @@ function pvLabel(k: string): string {
   if (k === "scratch:") return "Untitled";
   if (k.startsWith("notes:")) return "Notes";
   if (k.startsWith("queue:")) return "Task queue";
+  if (k === "todos:") return "To-dos";
   if (k.startsWith("overview:")) return "Overview";
   if (k.startsWith("git:")) return "Changes";
   if (k.startsWith("data:")) return "Data";
@@ -592,6 +594,7 @@ $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
 $("btn-newfile").onclick = scratchFile;
 $("btn-queue").onclick = () => panels.queue();
+$("btn-todos").onclick = () => panels.todos();
 $("git-row").onclick = () => panels.review();
 $("proj-name").onclick = () => panels.overview();
 $("proj-path").onclick = () => invoke("reveal_in_finder", { path: tabs.activeWs.root });
@@ -782,6 +785,7 @@ addEventListener("keydown", (e) => {
     case "f": return e.shiftKey ? panels.searchEverywhere() : openSearch();
     case "g": return panels.review();
     case "l": return panels.queue();
+    case "e": if (e.shiftKey) return panels.todos(); break;
     case "c": return tabs.copy(tabs.active, true);
     case "n": return e.shiftKey ? openNotes() : scratchFile();
     case "m": return toggleWide();
@@ -826,6 +830,7 @@ function commands(): Cmd[] {
     { label: "Prompt Library…", keys: "⌘;", when: () => settings.promptLibrary, run: () => void panels.prompts() },
     { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },
     { label: "Task Queue", keys: "⌘⇧L", run: () => panels.queue() },
+    { label: "To-dos", keys: "⌘⇧E", run: () => panels.todos() },
     { label: "Save Quick Command…", run: () => saveCommandPrompt() },
     ...ws.commands.map((c, i) => ({ label: `Send ${c}`, keys: i < 9 ? `⌥⌘${i + 1}` : undefined, run: () => tabs.send(c) })),
     { label: "Project Overview", run: () => panels.overview() },

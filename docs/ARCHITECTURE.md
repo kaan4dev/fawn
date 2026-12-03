@@ -41,6 +41,7 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `pdftools.ts` | PDF page tools on pdf-lib: rotate, delete, extract, merge. |
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
 | `panels.ts` | Project overview, git review, task queue, new project, prompt library and search everywhere, rendered into the preview. |
+| `todos.ts` | To-dos panel; reads and writes the Fawn list in Apple Reminders through `reminders.rs` (fixed JXA script, arguments validated, never spliced). |
 | `promptlib.ts` | Pure helpers for prompts and note tasks. Unit tested. |
 | `datapanel.ts` | The optional SQL panel, loaded only when opened. |
 | `phonelib.ts` | Pure helpers for phone control (spotting an agent's permission question). Unit tested. |
@@ -66,6 +67,8 @@ Terminal output goes through a Tauri `Channel<String>`. The reader thread decode
 | Database passwords (data panel) | macOS Keychain, service `Fawn: <project folder>`; connections only keep the item name |
 | Prompt library | `~/Library/Application Support/dev.kaan4.fawn/state/prompts.json` (Markdown text) |
 | Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` (optionally mirrored to Apple Notes via `notes.rs`) |
+| To-dos | Apple Reminders, list "Fawn" (Fawn keeps no copy) |
+| Finished queue tasks | `tasks.jsonl` and `tasks.csv` in the data folder (`tasklog.rs`) |
 | Terminal scrollback for session restore | `~/Library/Application Support/dev.kaan4.fawn/state/scrollback.json` |
 | Backups made before saving an edited file | `~/Library/Application Support/dev.kaan4.fawn/backups/` |
 

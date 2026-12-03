@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- To-dos (⌘⇧E, or the list button in the sidebar): kept in the Fawn list of Apple Reminders, so they sync to your iPhone and Mac. A to-do added in Fawn starts with the project's name and shows under that project; ones added on the phone show under "No project". Tick, edit (double-click), delete, pick a due time for a Reminders notification, or send one to the task queue. The first use asks to allow Fawn to control Reminders.
 - ⌘-click opens paths an agent wrote relative to a subfolder it worked in (`data/report.xlsx` for `demo-dashboards/data/report.xlsx`): when a path is not next to the terminal or at the project root, Fawn finds the project file that ends with it.
 - Task queue: no longer waits forever while Claude's background jobs run. The status line under Claude ticks every second, so the terminal never went quiet and the next task was never sent; Fawn now asks Claude's and Codex's transcript whether the last turn has ended.
 - Task queue: drag waiting tasks to change their order. Every task shows when it was added, sent and finished (and how long it took). Finished tasks are kept for good in `tasks.jsonl` in Fawn's data folder, even after Clear; open "Finished earlier in this project" at the bottom of the queue to see them. "Open as table" shows every finished task from all projects as `tasks.csv` (date, project, agent, task, minutes), ready to sort, query in the data panel or open in Excel.
