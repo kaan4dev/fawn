@@ -18,11 +18,13 @@ cask "fawn" do
   app "Fawn.app"
 
   # Fawn is ad-hoc signed, not notarized (that needs a paid Apple account), so macOS would
-  # refuse to open it from a download. This does what the README's manual step does.
-  postflight_steps do
+  # refuse to open it from a download. This does what the README's manual step does, on the
+  # unpacked copy before it is moved to Applications.
+  preflight_steps do
     run "/usr/bin/xattr",
-        args:           ["-dr", "com.apple.quarantine", "#{appdir}/Fawn.app"],
-        writable_paths: ["#{appdir}/Fawn.app"]
+        args:           ["-dr", "com.apple.quarantine", "Fawn.app"],
+        chdir:          ".",
+        writable_paths: ["Fawn.app"]
   end
 
   zap trash: [
