@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - To-dos (⌘⇧E, or the list button in the sidebar): kept in the Fawn list of Apple Reminders, so they sync to your iPhone and Mac. A to-do added in Fawn starts with the project's name and shows under that project; ones added on the phone show under "No project". Tick, edit (double-click), delete, pick a due time for a Reminders notification, or send one to the task queue. The first use asks to allow Fawn to control Reminders.
 - ⌘-click opens paths an agent wrote relative to a subfolder it worked in (`data/report.xlsx` for `demo-dashboards/data/report.xlsx`): when a path is not next to the terminal or at the project root, Fawn finds the project file that ends with it.
