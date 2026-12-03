@@ -92,10 +92,13 @@ impl Request {
         std::thread::spawn(move || {
             let _slot = slot;
             let _ = stream.shutdown(Shutdown::Write);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let end = Instant::now() + Duration::from_secs(2);
             let mut sink = [0u8; 8 * 1024];
             let mut left = unread.min(64 * 1024);
             while left > 0 {
+                // Two seconds in total, however slowly the client trickles bytes.
+                let Some(t) = end.checked_duration_since(Instant::now()).filter(|t| !t.is_zero()) else { break };
+                if stream.set_read_timeout(Some(t)).is_err() { break; }
                 match stream.read(&mut sink) { Ok(0) | Err(_) => break, Ok(n) => left = left.saturating_sub(n as u64) }
             }
         });

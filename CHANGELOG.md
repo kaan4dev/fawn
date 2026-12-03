@@ -10,6 +10,7 @@ Phone control, after a review by someone trying to break it (details in docs/pho
 - Requests without a key no longer count towards the lockout, so a web page cannot lock your phone out.
 - Text sent from the phone is always stripped of control characters; the activity log lists only actions that happened; at most 100 phone photos are kept, for a week.
 - A notification when phone control comes back on after Fawn restarts.
+- Five wrong PINs per time window, also across Sign Out Phones, a new PIN or a relaunch. A link with something other than a pairing key no longer unpairs the phone.
 
 ## 0.12.1
 

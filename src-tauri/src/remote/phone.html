@@ -179,7 +179,14 @@
 
 <script>
   // The pairing key arrives in the link's #fragment and is kept on this phone only.
-  if (location.hash.length > 10) { localStorage.setItem("fawn-token", location.hash.slice(1)); history.replaceState(null, "", "/"); }
+  // Only a real key (64 hex digits) is taken, and replacing a different one is confirmed: a web
+  // page that opens this address with some other #fragment cannot unpair the phone.
+  {
+    const k = location.hash.slice(1);
+    const old = localStorage.getItem("fawn-token");
+    if (/^[0-9a-f]{64}$/.test(k) && (k === old || !old || confirm("Pair this phone with the code you just scanned? The earlier pairing is replaced."))) localStorage.setItem("fawn-token", k);
+    if (location.hash) history.replaceState(null, "", "/");
+  }
   const token = localStorage.getItem("fawn-token") || "";
   let session = localStorage.getItem("fawn-session") || "";
   const $ = (id) => document.getElementById(id);

@@ -1164,6 +1164,8 @@ function pausePhoneQueues() {
   tabs.save(); tabs.onChange();
 }
 listen<{ kind: string; detail: string }>("remote-event", ({ payload }) => {
+  // Wrong PINs count for the whole window, across restarts of phone control and of Fawn.
+  if (payload.kind === "pin-failed") updateSettings({ remotePinFailures: settings.remotePinFailures + 1 });
   logPhone(payload.detail);
   if (payload.kind === "locked" || payload.kind === "expired") { updateSettings({ remote: false, remoteUntil: 0 }); pausePhoneQueues(); if (dlg.open) void drawRemote(); }
 });
@@ -1186,8 +1188,9 @@ const describe = (action: string, b: any, tab?: Tab) => {
 
 async function startRemote(): Promise<RemoteInfo> {
   const until = Math.floor(Date.now() / 1000) + settings.remoteHours * 3600;
-  const info = await invoke<RemoteInfo>("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until } });
-  updateSettings({ remote: true, remoteUntil: until });
+  // Turning it on by hand starts a new window with five PIN tries.
+  const info = await invoke<RemoteInfo>("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until, failures: 0 } });
+  updateSettings({ remote: true, remoteUntil: until, remotePinFailures: 0 });
   logPhone(`Phone control turned on through Tailscale until ${new Date(until * 1000).toLocaleString()}.`, false);
   return info;
 }
@@ -1216,7 +1219,7 @@ async function drawRemote(info?: RemoteInfo) {
       pin.value = "";
       logPhone("The phone PIN was changed.", false);
       // A running server read the old PIN at start: restart it (same pairing, same deadline).
-      if (info!.on && settings.remoteUntil > Date.now() / 1000) await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil } });
+      if (info!.on && settings.remoteUntil > Date.now() / 1000) await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } });
       else if (info!.on) await stopRemote("Phone control turned off: its time limit had passed.");
       void drawRemote();
     }
@@ -1246,7 +1249,7 @@ async function drawRemote(info?: RemoteInfo) {
       btn("Turn Off", async () => { await stopRemote(); void drawRemote(); }),
       btn("Sign Out Phones", async () => {
         // Restarting drops every session: each phone must enter the PIN again.
-        await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil } }).catch(fail);
+        await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } }).catch(fail);
         logPhone("Signed out all phones; they need the PIN again.", false);
         void drawRemote();
       }),
@@ -1287,7 +1290,7 @@ async function drawRemote(info?: RemoteInfo) {
 // Resume phone control after a restart only inside the window that was set; restarting never extends it.
 if (settings.remote) {
   if (settings.remoteUntil > Date.now() / 1000) {
-    invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil } })
+    invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } })
       .then(() => logPhone(`Phone control is on again after Fawn restarted, until ${new Date(settings.remoteUntil * 1000).toLocaleString()}.`))
       .catch((e) => { updateSettings({ remote: false, remoteUntil: 0 }); logPhone(`Phone control did not restart: ${e}`); });
   } else updateSettings({ remote: false, remoteUntil: 0 });

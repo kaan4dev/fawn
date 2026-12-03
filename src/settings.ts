@@ -29,6 +29,8 @@ export interface Settings {
   keepAwake: boolean;
   /** Allow phone control over plain Wi-Fi when Tailscale is not running (not recommended). */
   remoteWifi: boolean;
+  /** Wrong phone PINs in the current phone-control window (kept across restarts). */
+  remotePinFailures: number;
   /** Phone control turns itself off after this many hours. */
   remoteHours: number;
   /** Seconds since the epoch when the current phone-control window ends. */
@@ -65,6 +67,7 @@ const DEFAULTS: Settings = {
   remote: false,
   keepAwake: true,
   remoteWifi: false,
+  remotePinFailures: 0,
   remoteHours: 12,
   remoteUntil: 0,
   autoVenv: true,

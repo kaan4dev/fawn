@@ -10,7 +10,6 @@ mod http;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -71,14 +70,21 @@ pub struct Info {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StartOpts { keep_awake: bool, wifi: bool, until: u64 }
+pub struct StartOpts {
+    keep_awake: bool, wifi: bool, until: u64,
+    /// Wrong PINs already entered in this time window: restarting (Sign Out Phones, a new PIN,
+    /// relaunching Fawn) must not hand out fresh guesses. 0 only when the user turns it on.
+    #[serde(default)]
+    failures: u32,
+}
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
 fn random_token() -> String {
     let mut buf = [0u8; 32];
-    // Never fall back to predictable bytes: without randomness there is no phone control.
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).expect("no system randomness");
+    // The kernel's random bytes, without opening a file (works when file descriptors run out).
+    // Never fall back to predictable bytes.
+    assert_eq!(unsafe { libc::getentropy(buf.as_mut_ptr().cast(), buf.len()) }, 0, "no system randomness");
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -269,7 +275,8 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>, opts: StartOpts) -
     let bound = state.inner.lock().unwrap().as_ref().map(|r| r.address.clone()).unwrap_or_default();
     let until = opts.until;
     let rx = server.rx;
-    std::thread::spawn(move || serve(rx, alive, token, bound, until, pin, hooks));
+    let failures = opts.failures.min(MAX_PIN_FAILURES - 1);
+    std::thread::spawn(move || serve(rx, alive, token, bound, until, pin, failures, hooks));
     {
         // Turn off at the deadline, unless phone control was restarted or stopped meanwhile.
         let app3 = app.clone();
@@ -292,7 +299,7 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>, opts: StartOpts) -
 #[tauri::command]
 pub fn remote_reset(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
     let _ = security_framework::passwords::delete_generic_password(KEYCHAIN, "phone-pairing");
-    let running = state.inner.lock().unwrap().as_ref().map(|r| StartOpts { keep_awake: r.awake.is_some(), wifi: false, until: r.until });
+    let running = state.inner.lock().unwrap().as_ref().map(|r| StartOpts { keep_awake: r.awake.is_some(), wifi: false, until: r.until, failures: 0 });
     match running { Some(o) => remote_start(app, state, o), None => Ok(remote_info(state)) }
 }
 
@@ -352,18 +359,22 @@ struct Ctx { shared: Mutex<Shared>, alive: Arc<AtomicBool>, until: u64, pin: Opt
 impl Ctx {
     /// Stop for good (lockout or deadline): later requests are refused even if still queued.
     fn end(&self) { self.shared.lock().unwrap().over = true; (self.hooks.stop)(); }
-    fn on(&self) -> bool { self.alive.load(Ordering::SeqCst) && !self.shared.lock().unwrap().over }
+    /// Not turned off, restarted or locked.
+    fn running(&self) -> bool { self.alive.load(Ordering::SeqCst) && !self.shared.lock().unwrap().over }
+    /// Running and inside the time window: only then may anything happen.
+    fn on(&self) -> bool { self.running() && now() < self.until }
 }
 
-pub fn serve(rx: std::sync::mpsc::Receiver<http::Request>, alive: Arc<AtomicBool>, token: String, host: String, until: u64, pin: Option<(String, String)>, hooks: Hooks) {
+#[allow(clippy::too_many_arguments)]
+pub fn serve(rx: std::sync::mpsc::Receiver<http::Request>, alive: Arc<AtomicBool>, token: String, host: String, until: u64, pin: Option<(String, String)>, failures: u32, hooks: Hooks) {
     // PIN failures are counted for the server's whole life: a correct PIN does not reset them.
     let ctx = Arc::new(Ctx {
-        shared: Mutex::new(Shared { shield: Shield { token, host, sessions: HashMap::new(), failures: HashMap::new() }, pin_failures: 0, over: false }),
+        shared: Mutex::new(Shared { shield: Shield { token, host, sessions: HashMap::new(), failures: HashMap::new() }, pin_failures: failures, over: false }),
         alive, until, pin, hooks,
     });
     // Each request runs on its own thread; their number is bounded by the connection limits.
     for req in rx.iter() {
-        if !ctx.on() { break; }
+        if !ctx.running() { break; }
         let ctx = ctx.clone();
         std::thread::spawn(move || handle(&ctx, req));
     }
@@ -372,7 +383,7 @@ pub fn serve(rx: std::sync::mpsc::Receiver<http::Request>, alive: Arc<AtomicBool
 fn handle(ctx: &Ctx, mut req: http::Request) {
     let event = |kind: &'static str, detail: String| (ctx.hooks.event)(kind, detail);
     // Turned off (or restarted) on the Mac: nothing queued before that is handled.
-    if !ctx.on() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
+    if !ctx.running() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
     if now() >= ctx.until {
         json(req, 410, r#"{"error":"Phone control has turned off on the Mac."}"#);
         ctx.end();
@@ -441,6 +452,8 @@ fn handle(ctx: &Ctx, mut req: http::Request) {
     }
 
     let Ok(mut parsed) = serde_json::from_str::<Req>(&raw) else { return json(req, 400, "{}") };
+    // Only a photo is large; everything else is a few kilobytes at most.
+    if parsed.action != "photo" && raw.len() > 64 * 1024 { return json(req, 413, "{}"); }
     const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo"];
     if !ALLOWED.contains(&parsed.action.as_str()) { return json(req, 400, "{}"); }
     if parsed.action == "photo" {
@@ -593,9 +606,10 @@ mod attacks {
 
     struct Target { base: String, addr: std::net::SocketAddr, key: String, asked: Arc<AtomicUsize>, events: Arc<Mutex<Vec<&'static str>>>, stopped: Arc<AtomicUsize>, stopper: Arc<http::Stopper> }
 
-    fn start() -> Target { start_until(now() + 3600) }
+    fn start() -> Target { start_with(now() + 3600, 0) }
+    fn start_until(until: u64) -> Target { start_with(until, 0) }
 
-    fn start_until(until: u64) -> Target {
+    fn start_with(until: u64, failures: u32) -> Target {
         let server = http::Server::bind("127.0.0.1", 0).unwrap();
         let addr = server.local_addr();
         let base = format!("http://{addr}");
@@ -616,7 +630,7 @@ mod attacks {
         };
         let k = key.clone();
         let (rx, alive) = (server.rx, stopper.alive());
-        std::thread::spawn(move || serve(rx, alive, k, "127.0.0.1".into(), until, pin, hooks));
+        std::thread::spawn(move || serve(rx, alive, k, "127.0.0.1".into(), until, pin, failures, hooks));
         Target { base, addr, key, asked, events, stopped, stopper }
     }
 
@@ -785,5 +799,34 @@ mod attacks {
         for _ in 0..30 { post(&t, "/api", "", "", "{}", None); }
         let s = session(&t);
         assert_eq!(post(&t, "/api", &t.key, &s, r#"{"action":"state","body":{}}"#, None).0, 200);
+    }
+
+    #[test]
+    fn restarting_does_not_hand_out_new_pin_guesses() {
+        // Four wrong PINs before "Sign Out Phones" (or a relaunch): one more ends it.
+        let t = start_with(now() + 3600, 4);
+        assert_eq!(post(&t, "/pin", &t.key, "", r#"{"pin":"000000"}"#, None).0, 403);
+        assert!(t.events.lock().unwrap().contains(&"locked"));
+    }
+
+    #[test]
+    fn a_trickling_client_cannot_hold_a_connection() {
+        use std::io::Read;
+        let t = start();
+        let mut c = std::net::TcpStream::connect(t.addr).unwrap();
+        c.write_all(b"POST /api HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100000\r\n\r\n").unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut buf = [0u8; 512];
+        let n = c.read(&mut buf).unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 401"));
+        // One byte a second: the server still lets go within its 2-second drain.
+        let started = Instant::now();
+        let mut closed = false;
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(1000));
+            if c.write_all(b"x").is_err() { closed = true; break; }
+            if c.read(&mut buf).map(|n| n == 0).unwrap_or(true) { closed = true; break; }
+        }
+        assert!(closed, "connection still held after {:?}", started.elapsed());
     }
 }
