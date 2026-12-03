@@ -4,7 +4,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { settings, onSettings } from "./settings";
+import { settings, onSettings, update as updateSettings } from "./settings";
 import { smartJoin, Row } from "./copy";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -20,7 +20,13 @@ export interface Task {
   /** The agent's final message, and the question it ended on (if any). */
   result?: string; asked?: string;
 }
-export const newTasks = (texts: string[]): Task[] => texts.map((text) => ({ text, added: Date.now() }));
+/**
+ * Text that is typed into a terminal as a prompt must not carry control characters: an ESC
+ * could end the bracketed paste early ("\x1b[201~") and turn the rest into keystrokes.
+ * Tabs and line breaks stay.
+ */
+export const plainText = (s: string) => s.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+export const newTasks = (texts: string[]): Task[] => texts.map((text) => ({ text: plainText(text), added: Date.now() }));
 
 export interface Queue {
   items: Task[];
@@ -250,6 +256,16 @@ function kindOf(info: PtyInfo): Kind {
   return "shell";
 }
 
+/** The text a link covers on screen (it may wrap over several rows). */
+function linkText(term: Terminal, r: { start: { x: number; y: number }; end: { x: number; y: number } }): string {
+  let out = "";
+  for (let y = r.start.y; y <= r.end.y; y++) {
+    const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+    out += line.slice(y === r.start.y ? r.start.x - 1 : 0, y === r.end.y ? r.end.x : undefined);
+  }
+  return out;
+}
+
 export function quotePath(p: string): string {
   return /^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'";
 }
@@ -408,9 +424,18 @@ export class Tabs {
       // Without this, xterm hands them to the system and a .md opens in whatever app owns it.
       linkHandler: {
         allowNonHttpProtocols: true,
-        activate: (e, uri) => {
+        activate: (e, uri, range) => {
           if (!e.metaKey) return;
-          if (/^https?:\/\//i.test(uri)) return this.onLink(uri, e.altKey);
+          if (/^https?:\/\//i.test(uri)) {
+            // A printed link can show one address and lead to another: ask unless it is local
+            // or the text shown is the address itself.
+            const shown = range ? linkText(term, range) : "";
+            const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(uri);
+            if (local || shown && uri.replace(/\/$/, "").endsWith(shown.trim().replace(/\/$/, "").replace(/^https?:\/\//i, ""))) return this.onLink(uri, e.altKey);
+            void ask(`The link “${shown.trim().slice(0, 80) || "this link"}” leads to:\n\n${uri.slice(0, 300)}`, { title: "Open this address?", okLabel: "Open", cancelLabel: "Cancel" })
+              .then((ok) => { if (ok) this.onLink(uri, e.altKey); });
+            return;
+          }
           const m = uri.match(/^file:\/\/(?:localhost)?(\/[^#?]*)(?:#L?(\d+))?/i);
           if (m) { try { this.onFileLink(decodeURIComponent(m[1]), Number(m[2] ?? 0)); } catch { /* bad escape */ } }
         },
@@ -448,8 +473,9 @@ export class Tabs {
       const m = data.match(LOCAL_URL);
       if (m) { const u = m[m.length - 1].replace(/[).,;]+$/, "").replace("0.0.0.0", "localhost"); if (u !== tab.url) { tab.url = u; this.onChange(); } }
     };
+    const venv = settings.autoVenv && await this.venvAllowed(tab.cwd, ws);
     tab.ptyId = await invoke<number>("pty_spawn", {
-      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, projectRoot: ws.root, venv: settings.autoVenv, catchOpen: settings.catchOpen },
+      opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, projectRoot: ws.root, venv, catchOpen: settings.catchOpen },
       onData: chan,
     });
 
@@ -716,9 +742,29 @@ export class Tabs {
     a.term.focus();
   }
 
+  /**
+   * A project's .venv runs its activate script in every new terminal, so a cloned repo that
+   * ships one would run code as soon as a terminal opens. Ask once per project, remember it.
+   */
+  private venvAsks = new Map<string, Promise<boolean>>();
+  private async venvAllowed(cwd: string, ws: Workspace): Promise<boolean> {
+    const known = settings.venvTrust[ws.root];
+    if (known !== undefined) return known;
+    const path = await invoke<string | null>("venv_path", { cwd, root: ws.root }).catch(() => null);
+    if (!path) return false;
+    let pending = this.venvAsks.get(ws.root);
+    if (!pending) {
+      pending = ask(`${tilde(path)} has an activate script. Fawn can run it in every new terminal of ${ws.name}, so python and pip use this environment. Only allow this for projects you trust: the script can run any command.`,
+        { title: "Use this project's Python environment?", okLabel: "Use It", cancelLabel: "Don't Use" })
+        .then((ok) => { updateSettings({ venvTrust: { ...settings.venvTrust, [ws.root]: ok } }); return ok; });
+      this.venvAsks.set(ws.root, pending);
+    }
+    return pending;
+  }
+
   /** Type a prompt into an agent as a paste, then press Enter. */
   sendPrompt(t: Tab, text: string) {
-    invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + text + "\x1b[201~" });
+    invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + plainText(text) + "\x1b[201~" });
     setTimeout(() => invoke("pty_write", { id: t.ptyId, data: "\r" }), 120);
   }
 

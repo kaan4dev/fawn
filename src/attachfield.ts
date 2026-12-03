@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { quotePath, plainText } from "./tabs";
 
 /**
  * Let a text field take pasted images and files dropped from Finder: each is copied into
@@ -9,7 +10,7 @@ export function acceptFiles(field: HTMLInputElement | HTMLTextAreaElement) {
   field.dataset.dropTarget = "1";
   const insert = async (paths: string[]) => {
     const kept = await Promise.all(paths.map((p) => invoke<string>("keep_attachment", { path: p }).catch(() => p)));
-    const text = kept.map((p) => (/[\s'"]/.test(p) ? `"${p}"` : p)).join(" ");
+    const text = kept.map((p) => quotePath(plainText(p))).join(" ");
     const at = field.selectionStart ?? field.value.length;
     const before = field.value.slice(0, at), after = field.value.slice(field.selectionEnd ?? at);
     const pad = before && !/\s$/.test(before) ? " " : "";

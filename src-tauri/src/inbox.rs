@@ -14,6 +14,8 @@ const SHIM: &str = r#"#!/bin/sh
 for a in "$@"; do
   case "$a" in -*|*.html|*.htm|*.app|*.app/) exec /usr/bin/open "$@" ;; esac
   [ -f "$a" ] || exec /usr/bin/open "$@"
+  case "$a" in *"
+"*) exec /usr/bin/open "$@" ;; esac # a name with a line break would read as two paths
 done
 for a in "$@"; do
   case "$a" in /*) p="$a" ;; *) p="$PWD/$a" ;; esac
@@ -47,7 +49,9 @@ fn take(inbox: &Path) -> Vec<String> {
     // Move it aside first so a write that races this read lands in a fresh inbox.
     let taken = inbox.with_extension("taken");
     if std::fs::rename(inbox, &taken).is_err() { return vec![]; }
-    let text = std::fs::read(&taken).map(|b| String::from_utf8_lossy(&b[..b.len().min(64 * 1024)]).into_owned()).unwrap_or_default();
+    let mut buf = Vec::new();
+    if let Ok(f) = std::fs::File::open(&taken) { use std::io::Read; let _ = f.take(64 * 1024).read_to_end(&mut buf); }
+    let text = String::from_utf8_lossy(&buf).into_owned();
     let _ = std::fs::remove_file(&taken);
     let mut out: Vec<String> = vec![];
     for line in text.lines() {

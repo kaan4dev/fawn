@@ -54,6 +54,15 @@ Terminal
 
 Two separate reviews read the code without knowing the author's conclusions. The first (app-wide) found and led to fixes for script execution through Word files and disguised PDFs, Markdown forms and styles, git config programs, and a predictable temporary file. The second (this feature) found and led to fixes for: Wi-Fi addresses in the Tailscale range, a shared failure counter that allowed locking out the phone, sessions that stayed valid while the phone sat unlocked, a possible "never expires" state, randomness that could fail open, reading request bodies before checking the PIN, Host names other than the bound address, typed text in the log and notifications, and queues outliving phone control.
 
+A third review (December 2026, everything added since 0.8.2: the `open` catcher, to-dos in Reminders, the task queue and its history, running processes, files in tasks) found nothing severe and led to these fixes in 0.12.1:
+- Text typed into a terminal as a prompt (queued tasks, to-dos sent to the queue) is stripped of control characters, so a to-do or file name with a hidden escape sequence cannot end the paste early and turn into keystrokes. Reminders refuses such titles from Fawn too.
+- File paths put into a task are shell-quoted like dropped files.
+- `tasks.csv` keeps cells that start like a formula (`=`, `+`, `-`, `@`) as text, for Excel and Numbers.
+- The `open` catcher hands file names containing a line break to macOS instead of reading them as two paths, and reads its inbox with a size limit.
+- A link printed in a terminal whose text differs from its address asks before opening.
+- iMessage notifications no longer include text from the agent's reply; it stays in the notification on the Mac.
+- A project's Python environment (`.venv`) is no longer activated without asking: Fawn asks once per project, because the activate script of a cloned repository can run any command.
+
 ## What remains
 
 - **The phone itself.** If the phone is unlocked and an attacker also knows the PIN, they have the access you have. Use a phone passcode and a PIN that is not your phone's.

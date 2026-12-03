@@ -35,6 +35,8 @@ export interface Settings {
   remoteUntil: number;
   /** Activate the project's .venv in new terminals. */
   autoVenv: boolean;
+  /** Per project root: whether its .venv may be activated (asked once). */
+  venvTrust: Record<string, boolean>;
   /** Seconds since the epoch until which Fawn keeps the Mac awake (0: off); survives a restart. */
   awakeUntil: number;
   /** Files that a terminal program `open`s (an agent showing you its work) appear in the preview. */
@@ -66,6 +68,7 @@ const DEFAULTS: Settings = {
   remoteHours: 12,
   remoteUntil: 0,
   autoVenv: true,
+  venvTrust: {},
   catchOpen: true,
   awakeUntil: 0,
   dataPanel: false,

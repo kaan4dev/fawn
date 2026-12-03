@@ -64,6 +64,9 @@ fn local(ms: u64) -> String {
 }
 
 fn csv_cell(v: &str) -> String {
+    // Excel and Numbers run cells that start like a formula: keep them text.
+    let guarded;
+    let v = if v.starts_with(['=', '+', '-', '@', '\t', '\r']) { guarded = format!("'{v}"); guarded.as_str() } else { v };
     if v.contains([',', '"', '\n', '\r']) || v.starts_with(' ') || v.ends_with(' ') { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() }
 }
 
@@ -126,6 +129,8 @@ mod tests {
         assert!(lines[0].starts_with("\u{feff}Finished,Project,Agent,Task,Result"));
         assert!(lines[1].contains(",second,") && lines[1].contains(",/a"));
         assert!(csv.contains("\"first\nline two\""));
+        assert_eq!(csv_cell("=HYPERLINK(\"http://x\")"), "\"'=HYPERLINK(\"\"http://x\"\")\"");
+        assert_eq!(csv_cell("-1+2"), "'-1+2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

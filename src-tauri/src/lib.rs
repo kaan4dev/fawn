@@ -147,6 +147,7 @@ pub fn run() {
             notes::apple_notes_sync,
             reminders::reminders,
             procs::processes,
+            venv::venv_path,
             procs::process_stop,
             attach::keep_attachment,
             quicklook::quicklook,

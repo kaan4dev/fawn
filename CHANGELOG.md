@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.1
+
+Fixes from an independent security review of everything added since 0.8.2 (details in docs/phone-security.md):
+- Queued tasks and to-dos are typed into terminals without control characters, so hidden escape sequences in a to-do or file name cannot turn into keystrokes.
+- Paths added to a task are quoted for the shell; `tasks.csv` keeps formula-like cells as text.
+- The `open` catcher refuses file names with line breaks and reads its inbox with a limit.
+- A terminal link whose text differs from its address asks before opening.
+- iMessage notifications no longer carry text from the agent's reply.
+- Fawn asks once per project before activating its Python environment (`.venv`) in new terminals.
+
 ## 0.12.0
 
 - The task queue keeps what the agent said at the end of each task: three lines under the task (click for all of it), in "Finished earlier" and as a Result column in `tasks.csv`.

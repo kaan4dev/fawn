@@ -18,6 +18,12 @@ pub fn find(cwd: &Path, root: Option<&Path>) -> Option<PathBuf> {
     None
 }
 
+/// The .venv a new terminal in `cwd` would activate, so the app can ask before allowing it.
+#[tauri::command]
+pub fn venv_path(cwd: String, root: Option<String>) -> Option<String> {
+    find(Path::new(&cwd), root.as_deref().map(Path::new)).map(|p| p.to_string_lossy().into_owned())
+}
+
 const PROXY: &[(&str, &str)] = &[
     (".zshenv", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\"\n"),
     (".zprofile", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\"\n"),

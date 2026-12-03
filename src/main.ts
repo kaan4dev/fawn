@@ -1019,10 +1019,14 @@ let canNotify = false;
   canNotify = await isPermissionGranted();
   if (!canNotify) canNotify = (await requestPermission()) === "granted";
 })();
-function tell(t: Tab, what: string, detail: string) {
+/**
+ * Notify on the Mac and, if turned on, by iMessage. `phone` replaces `detail` in the iMessage:
+ * text taken from an agent's reply stays on the Mac (it could quote a token or a secret).
+ */
+function tell(t: Tab, what: string, detail: string, phone = detail) {
   if (document.hasFocus() && tabs.visible().includes(t)) return; // you are looking at it
   if (canNotify && settings.notifications) sendNotification({ title: what, body: `${t.ws.name}.${detail}` });
-  if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${detail}` }).catch(() => {});
+  if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${phone}` }).catch(() => {});
 }
 tabs.onFinished = async (t, files) => {
   const names = files.slice(0, 3).map((f) => f.split("/").pop()).join(", ");
@@ -1031,15 +1035,19 @@ tabs.onFinished = async (t, files) => {
   if (kind !== "shell" && await invoke<string>("agent_idle", { kind, cwd: t.cwd }).catch(() => "") === "idle") {
     const reply = await invoke<string>("agent_reply", { kind, cwd: t.cwd, prompt: "", since: 0 }).catch(() => "");
     const q = questionOf(reply);
-    if (q) return tell(t, `${tabs.title(t)} is asking you`, ` ${q}`);
-    if (reply) return tell(t, `${tabs.title(t)} is done`, ` ${gist(reply)}${files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}.` : ""}`);
+    const changed = files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}.` : "";
+    if (q) return tell(t, `${tabs.title(t)} is asking you`, ` ${q}`, " It is waiting for your answer.");
+    if (reply) return tell(t, `${tabs.title(t)} is done`, ` ${gist(reply)}${changed}`, changed);
   }
   tell(t, `${tabs.title(t)} is done`, files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}: ${names}${files.length > 3 ? "…" : ""}.` : "");
 };
 // A queue tells you once, when its last task is done (each step is visible in the sidebar),
 // and whenever a task ended on a question (the queue goes on; the question stays in the list).
 tabs.onQueueStep = (t, queueDone, task) => {
-  if (task.asked) tell(t, `${tabs.title(t)} asked a question`, ` ${task.asked}${queueDone ? "" : " The queue went on to the next task."}`);
+  if (task.asked) {
+    const next = queueDone ? "" : " The queue went on to the next task.";
+    tell(t, `${tabs.title(t)} asked a question`, ` ${task.asked}${next}`, ` Open the task queue to read it.${next}`);
+  }
   else if (queueDone) tell(t, `${tabs.title(t)} finished its task queue`, ` ${t.queue?.items.length ?? 0} tasks done.`);
 };
 
