@@ -17,6 +17,12 @@ pub struct TaskEntry {
     #[serde(default)]
     pub sent: Option<u64>,
     pub finished: u64,
+    /// The agent's final message for the task.
+    #[serde(default)]
+    pub result: String,
+    /// The question it ended on, if it asked one.
+    #[serde(default)]
+    pub asked: String,
 }
 
 fn file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -27,7 +33,7 @@ fn file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn append(path: &Path, e: &TaskEntry) -> Result<(), String> {
-    if e.text.len() > 50_000 || e.root.len() > 4096 || e.project.len() > 400 || e.agent.len() > 40 {
+    if e.text.len() > 50_000 || e.result.len() > 20_000 || e.asked.len() > 2_000 || e.root.len() > 4096 || e.project.len() > 400 || e.agent.len() > 40 {
         return Err("Task is too large to record.".into());
     }
     let line = serde_json::to_string(e).map_err(|e| e.to_string())?;
@@ -63,12 +69,12 @@ fn csv_cell(v: &str) -> String {
 
 fn write_csv(jsonl: &Path) -> Result<PathBuf, String> {
     let out = jsonl.with_extension("csv");
-    let mut csv = String::from("\u{feff}Finished,Project,Agent,Task,Added,Sent,Minutes,Folder\n");
+    let mut csv = String::from("\u{feff}Finished,Project,Agent,Task,Result,Asked,Added,Sent,Minutes,Folder\n");
     for e in list(jsonl, "", usize::MAX) {
         let opt = |t: u64| if t == 0 { String::new() } else { local(t) };
         let minutes = e.sent.filter(|&s| s > 0 && e.finished >= s).map(|s| ((e.finished - s) as f64 / 60000.0).round().max(1.0).to_string()).unwrap_or_default();
         let agent = match e.agent.as_str() { "claude" => "Claude", "codex" => "Codex", _ => "Terminal" };
-        let row = [local(e.finished), e.project, agent.into(), e.text, opt(e.added), opt(e.sent.unwrap_or(0)), minutes, e.root];
+        let row = [local(e.finished), e.project, agent.into(), e.text, e.result, e.asked, opt(e.added), opt(e.sent.unwrap_or(0)), minutes, e.root];
         csv += &row.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(",");
         csv.push('\n');
     }
@@ -105,7 +111,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("tasks.jsonl");
         let _ = std::fs::remove_file(&p);
-        let e = |root: &str, text: &str, t: u64| TaskEntry { root: root.into(), project: "p".into(), agent: "claude".into(), text: text.into(), added: t, sent: Some(t + 1), finished: t + 2 };
+        let e = |root: &str, text: &str, t: u64| TaskEntry { root: root.into(), project: "p".into(), agent: "claude".into(), text: text.into(), added: t, sent: Some(t + 1), finished: t + 2, result: String::new(), asked: String::new() };
         append(&p, &e("/a", "first\nline two", 1)).unwrap();
         append(&p, &e("/b", "other", 2)).unwrap();
         append(&p, &e("/a", "second", 3)).unwrap();
@@ -117,7 +123,7 @@ mod tests {
         assert!(append(&p, &e("/a", &"x".repeat(60_000), 4)).is_err());
         let csv = std::fs::read_to_string(write_csv(&p).unwrap()).unwrap();
         let lines: Vec<&str> = csv.lines().collect();
-        assert!(lines[0].starts_with("\u{feff}Finished,Project,Agent,Task"));
+        assert!(lines[0].starts_with("\u{feff}Finished,Project,Agent,Task,Result"));
         assert!(lines[1].contains(",second,") && lines[1].contains(",/a"));
         assert!(csv.contains("\"first\nline two\""));
         let _ = std::fs::remove_dir_all(&dir);

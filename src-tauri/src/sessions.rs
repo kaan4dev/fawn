@@ -129,62 +129,129 @@ fn tail_lines(p: &Path, max: u64) -> Vec<String> {
     lines
 }
 
+/// Where the turn that `prompt` started begins: its prompt line, newest first.
+fn prompt_pos(lines: &[Value], prompt: &str, is_prompt: &impl Fn(&Value) -> Option<String>) -> Option<usize> {
+    let want = norm(prompt);
+    lines.iter().rposition(|v| is_prompt(v).is_some_and(|t| {
+        let t = norm(&t);
+        !want.is_empty() && (t.starts_with(&want) || want.starts_with(&t) && t.len() >= 20 || t.contains("[Pasted text"))
+    }))
+}
+
 /// What a transcript says about the turn that started with `prompt`.
 /// Lines are already parsed; `is_prompt` and `is_end` know the agent's format.
 fn turn_in(lines: &[Value], prompt: &str, is_prompt: impl Fn(&Value) -> Option<String>, is_end: impl Fn(&Value) -> bool) -> Option<bool> {
-    let want = norm(prompt);
-    let at = lines.iter().rposition(|v| is_prompt(v).is_some_and(|t| {
-        let t = norm(&t);
-        !want.is_empty() && (t.starts_with(&want) || want.starts_with(&t) && t.len() >= 20 || t.contains("[Pasted text"))
-    }))?;
+    let at = prompt_pos(lines, prompt, &is_prompt)?;
     // Over when the agent says so, or when a newer prompt arrived (the turn was interrupted).
     Some(lines[at + 1..].iter().any(|v| is_end(v) || is_prompt(v).is_some()))
 }
 
-fn claude_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> {
-    let key: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let rd = std::fs::read_dir(home.join(".claude/projects").join(key)).ok()?;
-    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && mtime(p) + 5000 >= since).collect();
-    newest(files, 6).iter().find_map(|p| {
-        let lines: Vec<Value> = tail_lines(p, 4 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
-        turn_in(&lines, prompt,
-            |v| {
-                if v.get("type")?.as_str()? != "user" || v.get("isMeta").and_then(Value::as_bool) == Some(true) { return None; }
-                match v.get("message")?.get("content")? {
-                    Value::String(s) => Some(s.clone()),
-                    Value::Array(a) => a.iter().find_map(|x| (x.get("type")?.as_str()? == "text").then(|| x.get("text")?.as_str().map(str::to_string)).flatten()),
-                    _ => None,
-                }
-            },
-            claude_end)
-    })
+/// The agent's last message in a turn: the one after `prompt`, or the latest turn when
+/// `prompt` is empty. Stops at the next prompt.
+fn reply_in(lines: &[Value], prompt: &str, is_prompt: impl Fn(&Value) -> Option<String>, reply: impl Fn(&Value) -> Option<String>) -> Option<String> {
+    let at = if prompt.trim().is_empty() { lines.iter().rposition(|v| is_prompt(v).is_some())? } else { prompt_pos(lines, prompt, &is_prompt)? };
+    let end = lines[at + 1..].iter().position(|v| is_prompt(v).is_some()).map_or(lines.len(), |i| at + 1 + i);
+    let text = lines[at + 1..end].iter().rev().find_map(|v| reply(v).filter(|t| !t.trim().is_empty()))?;
+    Some(text.trim().chars().take(4000).collect())
 }
 
-fn codex_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> {
+fn claude_files(cwd: &str, home: &Path, since: u64) -> Vec<PathBuf> {
+    let key: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let Ok(rd) = std::fs::read_dir(home.join(".claude/projects").join(key)) else { return vec![] };
+    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && mtime(p) + 5000 >= since).collect();
+    newest(files, 6)
+}
+
+fn claude_prompt(v: &Value) -> Option<String> {
+    if v.get("type")?.as_str()? != "user" || v.get("isMeta").and_then(Value::as_bool) == Some(true) { return None; }
+    let text = match v.get("message")?.get("content")? {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().find_map(|x| (x.get("type")?.as_str()? == "text").then(|| x.get("text")?.as_str().map(str::to_string)).flatten())?,
+        _ => return None,
+    };
+    // Background-task reports and command output arrive as tagged "user" text, not prompts.
+    (!text.trim_start().starts_with('<')).then_some(text)
+}
+
+fn claude_reply(v: &Value) -> Option<String> {
+    if v.get("type")?.as_str()? != "assistant" { return None; }
+    let parts: Vec<&str> = v.get("message")?.get("content")?.as_array()?.iter()
+        .filter(|x| x.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|x| x.get("text").and_then(Value::as_str)).collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn parse(p: &Path) -> Vec<Value> { parse_tail(p, 4 << 20) }
+
+fn parse_tail(p: &Path, max: u64) -> Vec<Value> {
+    tail_lines(p, max).iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+fn claude_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> {
+    claude_files(cwd, home, since).iter().find_map(|p| turn_in(&parse(p), prompt, claude_prompt, claude_end))
+}
+
+fn codex_files(cwd: &str, home: &Path, since: u64) -> Vec<PathBuf> {
     let mut files = vec![];
     walk(&home.join(".codex/sessions"), &mut files, 0);
     let recent: Vec<PathBuf> = files.into_iter().filter(|p| mtime(p) + 5000 >= since).collect();
-    newest(recent, 6).iter().find_map(|p| {
-        let first = BufReader::new(File::open(p).ok()?).lines().next()?.ok()?;
-        let meta: Value = serde_json::from_str(&first).ok()?;
-        if meta.get("payload")?.get("cwd")?.as_str()? != cwd { return None; }
-        let lines: Vec<Value> = tail_lines(p, 4 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
-        let kind = |v: &Value| v.get("payload").and_then(|p| p.get("type")).and_then(Value::as_str).map(str::to_string);
-        turn_in(&lines, prompt,
-            |v| {
-                let pl = v.get("payload")?;
-                let text = match pl.get("type")?.as_str()? {
-                    "user_message" => pl.get("message")?.as_str()?.to_string(),
-                    // Newer Codex records only the model input: a user message with input_text parts.
-                    "message" if pl.get("role")?.as_str()? == "user" => pl.get("content")?.as_array()?.iter()
-                        .find_map(|x| x.get("text").and_then(Value::as_str).map(str::to_string))?,
-                    _ => return None,
-                };
-                (!text.trim_start().starts_with('<')).then_some(text) // environment context, not a prompt
-            },
-            |v| matches!(kind(v).as_deref(), Some("task_complete" | "turn_aborted")))
-    })
+    newest(recent, 6).into_iter().filter(|p| {
+        let first = File::open(p).ok().and_then(|f| BufReader::new(f).lines().next()).and_then(Result::ok);
+        first.and_then(|l| serde_json::from_str::<Value>(&l).ok())
+            .is_some_and(|m| m.get("payload").and_then(|p| p.get("cwd")).and_then(Value::as_str) == Some(cwd))
+    }).collect()
+}
+
+fn codex_kind(v: &Value) -> Option<&str> {
+    v.get("payload")?.get("type")?.as_str()
+}
+
+fn codex_prompt(v: &Value) -> Option<String> {
+    let pl = v.get("payload")?;
+    let text = match pl.get("type")?.as_str()? {
+        "user_message" => pl.get("message")?.as_str()?.to_string(),
+        // Newer Codex records only the model input: a user message with input_text parts.
+        "message" if pl.get("role")?.as_str()? == "user" => pl.get("content")?.as_array()?.iter()
+            .find_map(|x| x.get("text").and_then(Value::as_str).map(str::to_string))?,
+        _ => return None,
+    };
+    (!text.trim_start().starts_with('<')).then_some(text) // environment context, not a prompt
+}
+
+fn codex_reply(v: &Value) -> Option<String> {
+    let pl = v.get("payload")?;
+    match pl.get("type")?.as_str()? {
+        "agent_message" => pl.get("message")?.as_str().map(str::to_string),
+        "message" if pl.get("role")?.as_str()? == "assistant" => {
+            let parts: Vec<&str> = pl.get("content")?.as_array()?.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        _ => None,
+    }
+}
+
+fn codex_end(v: &Value) -> bool {
+    matches!(codex_kind(v), Some("task_complete" | "turn_aborted"))
+}
+
+fn codex_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool> {
+    codex_files(cwd, home, since).iter().find_map(|p| turn_in(&parse(p), prompt, codex_prompt, codex_end))
+}
+
+/// The agent's final message for the turn `prompt` started (or its latest turn when `prompt`
+/// is empty), for the task history and for noticing a question; empty when unknown.
+#[tauri::command]
+pub async fn agent_reply(kind: String, cwd: String, prompt: String, since: u64) -> String {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(home) = dirs::home_dir() else { return String::new() };
+        let r = match kind.as_str() {
+            "claude" => claude_files(&cwd, &home, since).iter().find_map(|p| reply_in(&parse(p), &prompt, claude_prompt, claude_reply)),
+            "codex" => codex_files(&cwd, &home, since).iter().find_map(|p| reply_in(&parse(p), &prompt, codex_prompt, codex_reply)),
+            _ => None,
+        };
+        r.unwrap_or_default()
+    }).await.unwrap_or_default()
 }
 
 /// Idle when the last end-of-turn marker comes after the last sign of work.
@@ -204,27 +271,13 @@ fn claude_end(v: &Value) -> bool {
 }
 
 fn claude_idle(cwd: &str, home: &Path) -> Option<bool> {
-    let key: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let rd = std::fs::read_dir(home.join(".claude/projects").join(key)).ok()?;
-    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
-    let p = newest(files, 1).into_iter().next()?;
-    let lines: Vec<Value> = tail_lines(&p, 1 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
-    idle_in(&lines, claude_end, |v| matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")))
+    let p = claude_files(cwd, home, 0).into_iter().next()?;
+    idle_in(&parse_tail(&p, 1 << 20), claude_end, |v| matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")))
 }
 
 fn codex_idle(cwd: &str, home: &Path) -> Option<bool> {
-    let mut files = vec![];
-    walk(&home.join(".codex/sessions"), &mut files, 0);
-    newest(files, 6).iter().find_map(|p| {
-        let first = BufReader::new(File::open(p).ok()?).lines().next()?.ok()?;
-        let meta: Value = serde_json::from_str(&first).ok()?;
-        if meta.get("payload")?.get("cwd")?.as_str()? != cwd { return None; }
-        let lines: Vec<Value> = tail_lines(p, 1 << 20).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
-        let kind = |v: &Value| v.get("payload").and_then(|p| p.get("type")).and_then(Value::as_str).map(str::to_string);
-        idle_in(&lines,
-            |v| matches!(kind(v).as_deref(), Some("task_complete" | "turn_aborted")),
-            |v| v.get("type").and_then(Value::as_str) == Some("response_item") || matches!(kind(v).as_deref(), Some("task_started" | "user_message")))
-    })
+    codex_files(cwd, home, 0).iter().find_map(|p| idle_in(&parse_tail(p, 1 << 20), codex_end,
+        |v| v.get("type").and_then(Value::as_str) == Some("response_item") || matches!(codex_kind(v), Some("task_started" | "user_message"))))
 }
 
 /// For the task queue, before typing the next task: "idle" when the agent's newest transcript
@@ -266,7 +319,7 @@ pub fn valid_session_id(id: String) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{idle_in, turn_in, valid_session_id};
+    use super::{idle_in, reply_in, turn_in, valid_session_id};
     use serde_json::{json, Value};
 
     fn claude_prompt(v: &Value) -> Option<String> {
@@ -302,6 +355,17 @@ mod tests {
         l.push(json!({"type":"assistant"})); // resumed, e.g. a background agent reported back
         assert_eq!(idle_in(&l, claude_end, work), Some(false));
         assert_eq!(idle_in(&[], claude_end, work), None);
+    }
+
+    #[test]
+    fn the_reply_is_the_last_text_of_that_turn() {
+        let reply = |v: &Value| (v["type"] == "assistant").then(|| v["text"].as_str().map(str::to_string)).flatten();
+        let l = vec![json!({"type":"user","message":{"content":"first task please"}}), json!({"type":"assistant","text":"working"}),
+            json!({"type":"assistant","text":"Done. Shall I also update the docs?"}), json!({"type":"system","subtype":"turn_duration"}),
+            json!({"type":"user","message":{"content":"second"}}), json!({"type":"assistant","text":"ok"})];
+        assert_eq!(reply_in(&l, "first task please", claude_prompt, reply).as_deref(), Some("Done. Shall I also update the docs?"));
+        assert_eq!(reply_in(&l, "", claude_prompt, reply).as_deref(), Some("ok"));
+        assert_eq!(reply_in(&l, "never sent", claude_prompt, reply), None);
     }
 
     #[test]

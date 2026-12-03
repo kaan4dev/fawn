@@ -200,6 +200,13 @@ fn proc_cwd(pid: i32) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+impl Ptys {
+    /// (terminal id, shell pid) for every open terminal.
+    pub fn shells(&self) -> Vec<(u32, i32)> {
+        self.sessions.lock().unwrap().iter().filter_map(|(id, s)| Some((*id, s.child.process_id()? as i32))).collect()
+    }
+}
+
 /// Cheap poll used for tab titles and for the explorer following the active tab.
 #[tauri::command]
 pub fn pty_info(state: State<'_, Ptys>) -> Vec<PtyInfo> {

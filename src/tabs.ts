@@ -9,12 +9,17 @@ import { smartJoin, Row } from "./copy";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { findPaths } from "./pathlib";
+import { questionOf } from "./reply";
 
 export type Kind = "shell" | "claude" | "codex";
 
 
 /** One queued task. Times are ms since the epoch; 0 means "not known" (queues from before 0.11). */
-export interface Task { text: string; added: number; sent?: number; finished?: number }
+export interface Task {
+  text: string; added: number; sent?: number; finished?: number;
+  /** The agent's final message, and the question it ended on (if any). */
+  result?: string; asked?: string;
+}
 export const newTasks = (texts: string[]): Task[] => texts.map((text) => ({ text, added: Date.now() }));
 
 export interface Queue {
@@ -626,19 +631,24 @@ export class Tabs {
         || turn === "unknown" && quiet > 10000 && Date.now() - q.sentAt > 15000;
       if (!over || turn === "unknown" && quiet < 1500) return;
       const task = q.items[q.done];
+      const sentAt = q.sentAt;
+      const reply = kind === "shell" ? "" : await invoke<string>("agent_reply", { kind, cwd: t.cwd, prompt: task.text, since: sentAt }).catch(() => "");
+      if (t.queue !== q || !q.running || q.sentAt !== sentAt) return;
       task.finished = Date.now();
-      invoke("task_log_add", { entry: { root: t.ws.root, project: t.ws.name, agent: kind, text: task.text, added: task.added, sent: task.sent ?? null, finished: task.finished } }).catch(() => {});
+      task.result = reply || undefined;
+      task.asked = questionOf(reply) || undefined;
+      invoke("task_log_add", { entry: { root: t.ws.root, project: t.ws.name, agent: kind, text: task.text, added: task.added, sent: task.sent ?? null, finished: task.finished, result: reply, asked: task.asked ?? "" } }).catch(() => {});
       q.done++;
       q.sentAt = undefined;
       const finished = q.done >= q.items.length;
       if (finished) q.running = false;
       this.save();
       this.onChange();
-      this.onQueueStep(t, finished);
+      this.onQueueStep(t, finished, task);
     } finally { this.queueBusy.delete(t); }
   }
   /** A queued task finished (and the next one will go out), or the whole queue did. */
-  onQueueStep: (t: Tab, queueDone: boolean) => void = () => {};
+  onQueueStep: (t: Tab, queueDone: boolean, task: Task) => void = () => {};
 
   /** An agent finished: note what it changed, then tell the app. */
   private async finish(t: Tab) {

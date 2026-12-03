@@ -573,6 +573,10 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .queue .qmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .queue .qtext { white-space: pre-wrap; line-height: 1.45; font-size: 13px; color: var(--text); }
 .queue .qtime { font-size: 11px; color: var(--faint); }
+.queue .qasked { font-size: 12px; font-weight: 600; color: var(--text); }
+.queue .qresult { font-size: 12px; line-height: 1.45; color: var(--muted); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: default; padding: 0 0 0 10px; margin-top: 4px; border-left: 2px solid rgba(255,255,255,.12); }
+.queue .qresult.open { display: block; -webkit-line-clamp: unset; }
+.queue .qlist li.done .qresult { text-decoration: none; }
 .queue .qlist li.movable { cursor: grab; }
 .queue .qlist li.dragging { cursor: grabbing; background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 8px 24px rgba(0,0,0,.35); user-select: none; z-index: 1; }
 .queue .qlist.sorting { user-select: none; }
@@ -675,3 +679,20 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .todos .tlead { margin: 24px 0 6px; font-size: 14px; color: var(--text); }
 .todos .terror { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-top: 8px; border-radius: 8px; background: rgba(255,255,255,.05); font-size: 12px; color: var(--text); }
 .todos .tfoot { margin: 6px 24px 16px; font-size: 11px; color: var(--faint); }
+
+/* ---------- running processes ---------- */
+.procs { display: flex; flex-direction: column; padding: 0 !important; }
+.procs .pchead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 16px 22px 10px; border-bottom: 1px solid var(--hair); }
+.procs .pcmem { font-size: 13px; font-weight: 600; color: var(--text); }
+.procs .pcmem.low { color: var(--text); text-decoration: underline; text-decoration-color: rgba(255,255,255,.35); text-underline-offset: 3px; }
+.procs .pcdim { color: var(--faint); font-size: 12px; font-weight: 400; }
+.procs .pcbody { flex: 1; overflow: auto; padding: 4px 12px 16px; }
+.procs .pcsec h4 { display: flex; justify-content: space-between; gap: 12px; margin: 16px 10px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.procs .pclist { list-style: none; margin: 0; padding: 0; }
+.procs .pclist li { display: flex; align-items: center; gap: 12px; padding: 5px 10px; border-radius: 6px; font-size: 12px; }
+.procs .pclist li:hover { background: rgba(255,255,255,.035); }
+.procs .pcname { flex: 1; min-width: 0; display: flex; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.procs .pcname .pcdim { overflow: hidden; text-overflow: ellipsis; }
+.procs .pcnum { flex: none; width: 70px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.procs .pclist .pbtn { visibility: hidden; height: 22px; padding: 0 8px; font-size: 11px; }
+.procs .pclist li:hover .pbtn { visibility: visible; }

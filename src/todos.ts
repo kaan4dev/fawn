@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Tabs } from "./tabs";
 import { newTasks } from "./tabs";
 import { icon } from "./icons";
+import { acceptFiles } from "./attachfield";
 
 export interface Todo { id: string; title: string; due: number; added: number; done: number }
 
@@ -59,6 +60,7 @@ export function buildTodos(host: HTMLElement, tabs: Tabs): () => void {
   const composer = el("div", "tcompose");
   const input = el("input");
   input.setAttribute("aria-label", "New to-do");
+  acceptFiles(input);
   // Presets instead of a date field: WebKit's empty date field shows today's date as if set.
   const due = el("select");
   due.title = "Due date: Reminders notifies you on your iPhone and Mac at that time";

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The task queue keeps what the agent said at the end of each task: three lines under the task (click for all of it), in "Finished earlier" and as a Result column in `tasks.csv`.
+- When Claude or Codex ends on a question ("Shall I also fix the other two?"), the notification says it is asking you, with the question, on the Mac and by iMessage if that is on. A queued task that ends on a question is marked "Asked" and you are told; the queue goes on.
+- Running processes (⌘K, or a terminal's menu): what runs in each terminal (agents, their background shells, dev servers), with memory, age and a Stop button, and how much memory the Mac has free. Nothing on screen otherwise; when memory runs low (under 10% free, or 4 GB of swap) Fawn tells you once every two hours, naming the biggest process.
+- Paste an image or drop files from Finder into a queued task or a to-do: Fawn keeps a copy in its data folder and puts the path in the text, so the task still works after the original is deleted.
+
 ## 0.11.0
 
 - To-dos (⌘⇧E, or the list button in the sidebar): kept in the Fawn list of Apple Reminders, so they sync to your iPhone and Mac. A to-do added in Fawn starts with the project's name and shows under that project; ones added on the phone show under "No project". Tick, edit (double-click), delete, pick a due time for a Reminders notification, or send one to the task queue. The first use asks to allow Fawn to control Reminders.

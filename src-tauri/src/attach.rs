@@ -75,6 +75,24 @@ end run"#;
     }).await.map_err(|e| e.to_string())?
 }
 
+/// Copy a file handed to a queued task or a to-do into Fawn's data folder (kept, unlike pasted
+/// images, which go after a week), so the task still works after the original is deleted.
+#[tauri::command]
+pub fn keep_attachment(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let src = std::path::Path::new(&path);
+    let meta = std::fs::metadata(src).map_err(|_| "That file no longer exists.".to_string())?;
+    if !meta.is_file() { return Ok(path); } // folders are referred to where they are
+    if meta.len() > 50 * 1024 * 1024 { return Ok(path); }
+    let dir = attachments(&app)?.join("kept");
+    if src.starts_with(&dir) { return Ok(path); }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name: String = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into())
+        .chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '-' }).collect();
+    let dest = dir.join(format!("{}-{name}", stamp()));
+    std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
 /// Files under `root` written since `since` (ms since epoch): what an agent's run touched.
 #[tauri::command]
 pub async fn files_changed_since(root: String, since: u64) -> Vec<String> {

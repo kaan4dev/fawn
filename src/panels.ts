@@ -8,6 +8,7 @@ import { Tabs, Workspace, Tab, Task, pretty, tilde, newTasks } from "./tabs";
 import * as palette from "./palette";
 import { settings } from "./settings";
 import { icon } from "./icons";
+import { acceptFiles } from "./attachfield";
 import { parsePrompts, fillPrompt, promptVars, openTasks } from "./promptlib";
 
 interface Deps {
@@ -344,6 +345,16 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     const m = Math.max(1, Math.round(ms / 60000));
     return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
   }
+  /** The agent's final message under a finished task: three lines, click for all of it. */
+  function addResult(main: HTMLElement, x: Task) {
+    if (x.asked) main.appendChild(el("span", "qasked", `Asked: ${x.asked}`));
+    if (!x.result) return;
+    const r = el("span", "qresult", x.result);
+    r.title = "Click to show all of it";
+    r.onclick = (e) => { e.stopPropagation(); r.classList.toggle("open"); r.title = r.classList.contains("open") ? "" : "Click to show all of it"; };
+    r.addEventListener("pointerdown", (e) => e.stopPropagation()); // not a drag
+    main.appendChild(r);
+  }
   function taskTimes(x: Task): string {
     const parts = [x.added ? `Added ${when(x.added)}` : "Added before dates were kept"];
     if (x.finished) parts.push(`finished ${when(x.finished)}${x.sent ? ` after ${span(x.finished - x.sent)}` : ""}`);
@@ -359,7 +370,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
       const composer = el("div", "qcompose");
       const input = el("textarea");
       input.rows = 2;
-      input.placeholder = "Describe the next task";
+      input.placeholder = "Describe the next task. Paste or drop images and files to include them.";
       input.setAttribute("aria-label", "New task");
       const addBtn = button("Add", () => addTask(), "primary");
       composer.append(input, addBtn);
@@ -376,6 +387,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
         if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addTask(); }
       });
       input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; });
+      acceptFiles(input);
 
       const body = el("div", "qbody");
       host.append(body, composer, keys);
@@ -430,6 +442,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           const num = el("span", "qnum", st === "done" ? "✓" : String(i + 1));
           const main = el("div", "qmain");
           main.append(el("span", "qtext", item.text), el("span", "qtime", taskTimes(item)));
+          addResult(main, item);
           li.append(num, main);
           if (st === "now") li.appendChild(el("span", "qtag", q!.sentAt ? "Working" : "Waiting"));
           if (st === "next") {
@@ -508,6 +521,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           const li = el("li", "done");
           const main = el("div", "qmain");
           main.append(el("span", "qtext", r.text), el("span", "qtime", `${r.agent === "codex" ? "Codex" : r.agent === "claude" ? "Claude" : "Terminal"}, ${taskTimes(r)}`));
+          addResult(main, r);
           li.append(el("span", "qnum", "✓"), main);
           return li;
         }) : [el("p", "odim", "Tasks this project's queues finish are listed here.")]));
@@ -588,6 +602,12 @@ Write tests for {{what}}. Use the test setup the project already has and run the
   // ------------------------------------------------------------------ to-dos (Reminders)
 
   let redrawTodos: (() => void) | null = null;
+  function procs() {
+    d.showCustom("procs:", "Running processes", "What runs in Fawn's terminals, and the memory it takes", async (host) => {
+      const { buildProcs } = await import("./procs");
+      buildProcs(host, tabs);
+    });
+  }
   function todos() {
     d.showCustom("todos:", "To-dos", "Synced with the Fawn list in Reminders", async (host) => {
       const { buildTodos } = await import("./todos");
@@ -605,5 +625,5 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
-  return { overview, review, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data, todos };
+  return { overview, review, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data, todos, procs };
 }

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
+import { questionOf, gist } from "./reply";
 import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename, newTasks } from "./tabs";
 import { FileTree } from "./explorer";
 import type { Preview } from "./preview";
@@ -178,6 +179,7 @@ function termRow(t: Tab, i: number): HTMLElement {
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameTab(t, v)) },
       { text: "Duplicate", action: () => tabs.duplicate(t) },
       { text: "Task Queue…", action: () => { tabs.activate(t); panels.queue(t); } },
+      { text: "Running Processes…", action: () => panels.procs() },
       { text: "Split with Another Terminal", action: () => { tabs.activate(t); tabs.split(); } },
       ...(others.length ? [{ text: "Move to Project", items: others.map((w) => ({ text: w.name, action: () => tabs.moveToWs(t, w) })) }] : []),
       null,
@@ -320,6 +322,7 @@ async function showPreview(path: string | null) {
   else if (path.startsWith("queue:")) panels.queue(tabs.tabs.find((t) => `queue:${t.key}` === path) ?? tabs.active);
   else if (path === "new-project:") panels.newProject();
   else if (path === "todos:") panels.todos();
+  else if (path === "procs:") panels.procs();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => {
@@ -333,7 +336,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:)/.test(target)) {
+  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:|procs:)/.test(target)) {
     app.classList.remove("no-preview");
     rememberOpen(target);
     tree.select(target);
@@ -355,6 +358,7 @@ function pvLabel(k: string): string {
   if (k.startsWith("notes:")) return "Notes";
   if (k.startsWith("queue:")) return "Task queue";
   if (k === "todos:") return "To-dos";
+  if (k === "procs:") return "Processes";
   if (k.startsWith("overview:")) return "Overview";
   if (k.startsWith("git:")) return "Changes";
   if (k.startsWith("data:")) return "Data";
@@ -680,8 +684,14 @@ addEventListener("keydown", (e) => {
 });
 
 // Finder → terminal drop types the quoted paths, like Terminal.app.
+// Dropped on a task or to-do field, the files go into that field instead.
 getCurrentWebview().onDragDropEvent((e) => {
-  if (e.payload.type === "drop" && e.payload.paths.length) tabs.insert(e.payload.paths.map(quotePath).join(" ") + " ");
+  if (e.payload.type !== "drop" || !e.payload.paths.length) return;
+  const { x, y } = e.payload.position;
+  const at = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
+  const field = at?.closest?.(".qcompose, .tcompose")?.querySelector<HTMLElement>("[data-drop-target]");
+  if (field) return void field.dispatchEvent(new CustomEvent("fawn:drop", { detail: e.payload.paths }));
+  tabs.insert(e.payload.paths.map(quotePath).join(" ") + " ");
 });
 
 // ---------- resizable panel / split ----------
@@ -831,6 +841,7 @@ function commands(): Cmd[] {
     { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },
     { label: "Task Queue", keys: "⌘⇧L", run: () => panels.queue() },
     { label: "To-dos", keys: "⌘⇧E", run: () => panels.todos() },
+    { label: "Running Processes and Memory", run: () => panels.procs() },
     { label: "Save Quick Command…", run: () => saveCommandPrompt() },
     ...ws.commands.map((c, i) => ({ label: `Send ${c}`, keys: i < 9 ? `⌥⌘${i + 1}` : undefined, run: () => tabs.send(c) })),
     { label: "Project Overview", run: () => panels.overview() },
@@ -1013,14 +1024,40 @@ function tell(t: Tab, what: string, detail: string) {
   if (canNotify && settings.notifications) sendNotification({ title: what, body: `${t.ws.name}.${detail}` });
   if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${detail}` }).catch(() => {});
 }
-tabs.onFinished = (t, files) => {
+tabs.onFinished = async (t, files) => {
   const names = files.slice(0, 3).map((f) => f.split("/").pop()).join(", ");
+  // Claude and Codex: read the final message. Ending on a question means it waits for you.
+  const kind = tabs.effectiveKind(t);
+  if (kind !== "shell" && await invoke<string>("agent_idle", { kind, cwd: t.cwd }).catch(() => "") === "idle") {
+    const reply = await invoke<string>("agent_reply", { kind, cwd: t.cwd, prompt: "", since: 0 }).catch(() => "");
+    const q = questionOf(reply);
+    if (q) return tell(t, `${tabs.title(t)} is asking you`, ` ${q}`);
+    if (reply) return tell(t, `${tabs.title(t)} is done`, ` ${gist(reply)}${files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}.` : ""}`);
+  }
   tell(t, `${tabs.title(t)} is done`, files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}: ${names}${files.length > 3 ? "…" : ""}.` : "");
 };
-// A queue tells you once, when its last task is done (each step is visible in the sidebar).
-tabs.onQueueStep = (t, queueDone) => {
-  if (queueDone) tell(t, `${tabs.title(t)} finished its task queue`, ` ${t.queue?.items.length ?? 0} tasks done.`);
+// A queue tells you once, when its last task is done (each step is visible in the sidebar),
+// and whenever a task ended on a question (the queue goes on; the question stays in the list).
+tabs.onQueueStep = (t, queueDone, task) => {
+  if (task.asked) tell(t, `${tabs.title(t)} asked a question`, ` ${task.asked}${queueDone ? "" : " The queue went on to the next task."}`);
+  else if (queueDone) tell(t, `${tabs.title(t)} finished its task queue`, ` ${t.queue?.items.length ?? 0} tasks done.`);
 };
+
+// ---------- low memory: say so once in a while, with what Fawn's terminals hold ----------
+let memWarned = 0;
+setInterval(async () => {
+  if (Date.now() - memWarned < 2 * 3600_000 || !canNotify || !settings.notifications) return;
+  const p = await invoke<import("./procs").Procs>("processes").catch(() => null);
+  if (!p || p.free_pct < 0 || p.free_pct >= 10 && p.swap_mb < 4096) return;
+  memWarned = Date.now();
+  const ours = p.rows.reduce((n, r) => n + r.mb, 0);
+  const top = [...p.rows].filter((r) => r.depth > 0).sort((a, b) => b.mb - a.mb)[0];
+  const { size, describe } = await import("./procs");
+  sendNotification({
+    title: "Memory is running low",
+    body: `${p.free_pct}% free, swap ${size(p.swap_mb)}. Fawn's terminals use ${size(ours)}${top ? `, most of it ${describe(top.command).name} (${size(top.mb)})` : ""}. ⌘K › Running Processes to stop what you no longer need.`,
+  });
+}, 60_000);
 
 // ---------- phone control: answer requests relayed by the Rust server ----------
 interface RemoteAsk { id: number; action: string; body: string }

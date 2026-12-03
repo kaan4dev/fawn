@@ -2,6 +2,7 @@ mod attach;
 mod awake;
 mod tasklog;
 mod reminders;
+mod procs;
 mod convert;
 mod data;
 mod fs;
@@ -145,6 +146,9 @@ pub fn run() {
             convert::convert_native,
             notes::apple_notes_sync,
             reminders::reminders,
+            procs::processes,
+            procs::process_stop,
+            attach::keep_attachment,
             quicklook::quicklook,
             remote::remote_start,
             remote::remote_stop,
@@ -164,6 +168,7 @@ pub fn run() {
             sessions::agent_sessions,
             sessions::agent_turn,
             sessions::agent_idle,
+            sessions::agent_reply,
             search::find_in_project,
             inbox::open_inbox_take,
             awake::awake_start,
