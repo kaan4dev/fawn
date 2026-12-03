@@ -1,5 +1,6 @@
 # Homebrew cask for Fawn, served from this repository (no separate tap repo):
 #   brew tap kaan4dev/fawn https://github.com/kaan4dev/fawn
+#   brew trust kaan4dev/fawn
 #   brew install --cask kaan4dev/fawn/fawn
 # Always installs the latest release; Fawn then updates itself (signed updates).
 cask "fawn" do
@@ -26,7 +27,9 @@ cask "fawn" do
   zap trash: [
     "~/Library/Application Support/dev.kaan4.fawn",
     "~/Library/Caches/dev.kaan4.fawn",
+    "~/Library/Caches/fawn",
     "~/Library/WebKit/dev.kaan4.fawn",
+    "~/Library/WebKit/fawn",
     "~/Library/Preferences/dev.kaan4.fawn.plist",
   ]
 end
