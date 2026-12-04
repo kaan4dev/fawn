@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Files an agent sends to a text editor (`open -e`, `open -t`, `open -a TextEdit`, VS Code, Cursor, Sublime Text, BBEdit and others) show in Fawn's preview too. Other apps (Safari, Preview, Xcode...) still get them.
+- Settings › Terminal: open file names in the terminal with a plain click. Off by default, so selecting text never opens anything; ⌘-click always works and web links always need ⌘.
 - ⌘-click opens file names Claude prints as links (blue): they link to plain paths like `datahub-ops/notes.txt`, which Fawn ignored before. They resolve like other paths: next to the terminal, at the project root, or the project file that ends with the path.
 
 ## 0.12.2

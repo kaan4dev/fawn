@@ -425,8 +425,10 @@ export class Tabs {
       linkHandler: {
         allowNonHttpProtocols: true,
         activate: (e, uri, range) => {
-          if (!e.metaKey) return;
-          if (/^https?:\/\//i.test(uri)) {
+          // Files may open with a plain click (a setting); web addresses always need ⌘.
+          const web = /^https?:\/\//i.test(uri);
+          if (!e.metaKey && (web || !settings.plainClickFiles)) return;
+          if (web) {
             // A printed link can show one address and lead to another: ask unless it is local
             // or the text shown is the address itself.
             const shown = range ? linkText(term, range) : "";
@@ -567,7 +569,7 @@ export class Tabs {
             range,
             decorations: { pointerCursor: true, underline: true },
             activate: (e: MouseEvent) => {
-              if (!e.metaKey) return;
+              if (!e.metaKey && !settings.plainClickFiles) return;
               if (target.kind === 2) invoke("reveal_in_finder", { path: target.path });
               else this.onFileLink(target.path, tail ? Number(tail[1]) : 0);
             },

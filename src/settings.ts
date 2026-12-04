@@ -43,6 +43,8 @@ export interface Settings {
   awakeUntil: number;
   /** Files that a terminal program `open`s (an agent showing you its work) appear in the preview. */
   catchOpen: boolean;
+  /** File links in terminals open with a plain click, not only ⌘-click. Web links always need ⌘. */
+  plainClickFiles: boolean;
   /** SQL data panel (⌘K › Query Data, or right-click a CSV, Excel or SQLite file). */
   dataPanel: boolean;
 }
@@ -73,6 +75,7 @@ const DEFAULTS: Settings = {
   autoVenv: true,
   venvTrust: {},
   catchOpen: true,
+  plainClickFiles: false,
   awakeUntil: 0,
   dataPanel: false,
 };
