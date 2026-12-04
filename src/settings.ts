@@ -37,7 +37,7 @@ export interface Settings {
   remoteUntil: number;
   /** Activate the project's .venv in new terminals. */
   autoVenv: boolean;
-  /** Per project root: whether its .venv may be activated (asked once). */
+  /** Per .venv path: whether it may be activated in new terminals (asked once per environment). */
   venvTrust: Record<string, boolean>;
   /** Seconds since the epoch until which Fawn keeps the Mac awake (0: off); survives a restart. */
   awakeUntil: number;

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Fixes from a deep security review of the whole app:
+- A file whose name contains control characters (^C, Enter, ESC) can no longer type commands when dropped into a terminal or inserted as a path: such names are written as `$'…'` escapes.
+- Python environments: permission is asked per environment, not per project, and Fawn never looks for a `.venv` above the project folder.
+- Data panel: SQL can no longer run shell commands or write files through the sqlite3 shell (`-safe`), and read only holds for PostgreSQL too (transaction and SET statements are refused while read only).
+- Git: repositories whose own settings (including included files and worktree config) name programs to run are left alone; signature checks and submodules are never run in the background.
+- The preview reads only regular files: a device or a named pipe can no longer freeze the app.
+- Word documents cannot restyle the rest of the window; previewed documents cannot take over elements of the Settings window.
+- Opening scripts, apps, installers or web shortcuts from the file tree asks first. A terminal link opens without asking only when its text is an address on the same host.
+
 - Files an agent sends to a text editor (`open -e`, `open -t`, `open -a TextEdit`, VS Code, Cursor, Sublime Text, BBEdit and others) show in Fawn's preview too. Other apps (Safari, Preview, Xcode...) still get them.
 - Settings › Terminal: open file names in the terminal with a plain click. Off by default, so selecting text never opens anything; ⌘-click always works and web links always need ⌘.
 - ⌘-click opens file names Claude prints as links (blue): they link to plain paths like `datahub-ops/notes.txt`, which Fawn ignored before. They resolve like other paths: next to the terminal, at the project root, or the project file that ends with the path.

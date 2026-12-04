@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
 import { questionOf, gist } from "./reply";
+import { openExternal } from "./util";
 import { plainText } from "./tabs";
 import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename, newTasks } from "./tabs";
 import { FileTree } from "./explorer";
@@ -621,7 +622,7 @@ tree.onContext = async (_e, p, dir) => {
   const conv = dir ? [] : await import("./convert").then((m) => m.targets(p)).catch(() => []);
   const convItems = conv.map(({ to, label }) => ({ text: label, action: () => convertFile(p, to) }));
   popup([
-  ...(dir ? [] : [{ text: "Preview", action: () => tree.onFile(p) }, { text: "Open in Default App", action: () => invoke("open_external", { path: p }) }]),
+  ...(dir ? [] : [{ text: "Preview", action: () => tree.onFile(p) }, { text: "Open in Default App", action: () => void openExternal(p) }]),
   { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: p }) },
   null,
   { text: "Type Path in Terminal", action: () => tabs.insert(quotePath(p) + " ") },
@@ -669,7 +670,7 @@ async function convertFile(p: string, to: string) {
 
 $("pv-insert").onclick = () => preview.path && tabs.insert(quotePath(preview.path) + " ");
 $("pv-reveal").onclick = () => preview.path && invoke("reveal_in_finder", { path: preview.path });
-$("pv-open").onclick = () => preview.path && invoke("open_external", { path: preview.path });
+$("pv-open").onclick = () => { if (preview.path) void openExternal(preview.path); };
 $("pv-close").onclick = closePreview;
 function toggleWide(force?: boolean) {
   app.classList.toggle("wide-preview", force);

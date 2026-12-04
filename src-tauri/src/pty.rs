@@ -44,8 +44,8 @@ pub struct Spawn {
     shell: Option<String>,
     /// The project folder (where to look for a .venv).
     project_root: Option<String>,
-    /// Activate the project's .venv in this terminal (zsh only).
-    venv: Option<bool>,
+    /// The .venv the user allowed (zsh only). Used only if it is still the one `cwd` would use.
+    venv: Option<String>,
     /// Send files that programs `open` to Fawn's preview.
     catch_open: Option<bool>,
 }
@@ -94,7 +94,10 @@ pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: C
     use tauri::Manager;
     let data = app.path().app_data_dir().ok();
     let start = std::path::PathBuf::from(cwd_for_venv.clone().unwrap_or_default());
-    let venv_dir = if venv.unwrap_or(false) && is_zsh { crate::venv::find(&start, project_root.as_deref().map(std::path::Path::new)) } else { None };
+    let venv_dir = match venv {
+        Some(allowed) if is_zsh => crate::venv::find(&start, project_root.as_deref().map(std::path::Path::new)).filter(|v| v.as_path() == std::path::Path::new(&allowed)),
+        _ => None,
+    };
     // `open file.md` from an agent lands in Fawn's preview (see inbox.rs). The folder goes first
     // in PATH; zsh gets it again after the user's own startup files, which may reorder PATH.
     let bin = if catch_open.unwrap_or(false) { data.as_deref().and_then(|d| crate::inbox::install(d).ok()) } else { None };

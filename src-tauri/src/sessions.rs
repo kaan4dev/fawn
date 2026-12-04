@@ -314,7 +314,8 @@ pub async fn agent_turn(kind: String, cwd: String, prompt: String, since: u64) -
 /// Session ids are passed to a shell, so only allow the characters real ids use.
 #[tauri::command]
 pub fn valid_session_id(id: String) -> bool {
-    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    // Starts with a letter or digit, so an id can never be read as an option ("--…").
+    id.len() <= 80 && id.starts_with(|c: char| c.is_ascii_alphanumeric()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 #[cfg(test)]
@@ -374,6 +375,7 @@ mod tests {
         assert!(!valid_session_id("".into()));
         assert!(!valid_session_id("abc; touch /tmp/pwned".into()));
         assert!(!valid_session_id("é".into()));
+        assert!(!valid_session_id("--dangerously-skip-permissions".into()));
         assert!(!valid_session_id("x".repeat(81)));
     }
 }

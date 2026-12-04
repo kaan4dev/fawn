@@ -48,10 +48,22 @@ pub enum FileContent {
 
 const MAX_TEXT: u64 = 2 * 1024 * 1024;
 
+/// Only regular files are read: a device (`/dev/zero` behind a symlink) never ends and a named
+/// pipe blocks on open, either of which would freeze the app.
+fn regular(p: &Path) -> Result<u64, String> {
+    let m = std::fs::metadata(p).map_err(|e| e.to_string())?;
+    if !m.is_file() { return Err("Only regular files can be shown.".into()); }
+    Ok(m.len())
+}
+
 #[tauri::command]
-pub fn read_text(path: String) -> Result<FileContent, String> {
-    let p = Path::new(&path);
-    let size = std::fs::metadata(p).map_err(|e| e.to_string())?.len();
+pub async fn read_text(path: String) -> Result<FileContent, String> {
+    tauri::async_runtime::spawn_blocking(move || read_text_now(&path)).await.map_err(|e| e.to_string())?
+}
+
+fn read_text_now(path: &str) -> Result<FileContent, String> {
+    let p = Path::new(path);
+    let size = regular(p)?;
     let mut buf = Vec::with_capacity(size.min(MAX_TEXT) as usize);
     std::fs::File::open(p)
         .map_err(|e| e.to_string())?
@@ -110,12 +122,18 @@ const MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Raw file bytes for the spreadsheet and document editors.
 #[tauri::command]
-pub fn read_bytes(path: String) -> Result<tauri::ipc::Response, String> {
-    let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-    if size > MAX_BYTES {
-        return Err("The file is larger than 100 MB.".into());
-    }
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+pub async fn read_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let size = regular(Path::new(&path))?;
+        if size > MAX_BYTES {
+            return Err("The file is larger than 100 MB.".into());
+        }
+        // Read at most the limit even if the file grows meanwhile.
+        let mut buf = Vec::with_capacity(size as usize);
+        std::fs::File::open(&path).map_err(|e| e.to_string())?.take(MAX_BYTES + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        if buf.len() as u64 > MAX_BYTES { return Err("The file is larger than 100 MB.".into()); }
+        Ok(tauri::ipc::Response::new(buf))
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Save bytes from an editor. The original is copied to Fawn's backups folder first.

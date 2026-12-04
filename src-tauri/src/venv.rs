@@ -4,16 +4,16 @@
 use std::path::{Path, PathBuf};
 
 /// The nearest `.venv` (or `venv`) from `cwd` up to `root`, if it has an activate script.
+/// Walks up only inside the project; outside it (or without one), only the folder itself.
 pub fn find(cwd: &Path, root: Option<&Path>) -> Option<PathBuf> {
+    let inside = root.filter(|r| cwd.starts_with(r));
     let mut dir = Some(cwd);
     while let Some(d) = dir {
         for name in [".venv", "venv"] {
             let v = d.join(name);
             if v.join("bin/activate").is_file() { return Some(v); }
         }
-        if root.is_some_and(|r| d == r) || d.parent().is_none() { break; }
-        if root.is_none() { break; } // without a project, only the folder itself
-        dir = d.parent();
+        match inside { Some(r) if d != r => dir = d.parent(), _ => break }
     }
     None
 }
@@ -65,5 +65,19 @@ mod tests {
         let user = rc.find("source \"$ZDOTDIR/.zshrc\"").unwrap();
         let venv = rc.find("bin/activate\"; fi").unwrap();
         assert!(user < venv);
+    }
+
+    #[test]
+    fn never_walks_up_outside_the_project() {
+        let base = std::env::temp_dir().join(format!("fawn-venv-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let p = base.join("proj");
+        std::fs::create_dir_all(p.join("src")).unwrap();
+        std::fs::create_dir_all(base.join("outside/a/b")).unwrap();
+        std::fs::create_dir_all(base.join("outside/.venv/bin")).unwrap();
+        std::fs::write(base.join("outside/.venv/bin/activate"), "").unwrap();
+        assert_eq!(super::find(&base.join("outside/a/b"), Some(&p)), None);
+        assert_eq!(super::find(&base.join("outside"), Some(&p)), Some(base.join("outside/.venv")), "the folder itself still counts (and is asked about)");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

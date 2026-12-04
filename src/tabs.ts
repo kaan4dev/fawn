@@ -227,7 +227,7 @@ export function setYolo(kind: Agent, on: boolean) { localStorage.setItem(`fawn.y
 export function agentCommand(kind: Agent, mode: LaunchMode): string {
   // Session ids reach a shell, so they are checked against the id alphabet first.
   const base = typeof mode === "object"
-    ? (/^[A-Za-z0-9_-]{1,80}$/.test(mode.session) ? (kind === "claude" ? `claude --resume ${mode.session}` : `codex resume ${mode.session}`) : kind)
+    ? (/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(mode.session) ? (kind === "claude" ? `claude --resume ${mode.session}` : `codex resume ${mode.session}`) : kind)
     : kind === "claude"
       ? { new: "claude", continue: "claude --continue", pick: "claude --resume" }[mode]
       : { new: "codex", continue: "codex resume --last", pick: "codex resume" }[mode];
@@ -267,7 +267,18 @@ function linkText(term: Terminal, r: { start: { x: number; y: number }; end: { x
 }
 
 export function quotePath(p: string): string {
-  return /^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'";
+  if (/^[\w@%+=:,./-]+$/.test(p)) return p;
+  // A name with control characters (^C, Enter, ESC...) must not reach the terminal as raw
+  // bytes, where they would act as keys: write them as $'…' escapes instead.
+  if (/[\x00-\x1f\x7f-\x9f]/.test(p)) {
+    return "$'" + [...p].map((ch) => {
+      const c = ch.codePointAt(0)!;
+      if (c < 0x20 || c === 0x7f) return "\\x" + c.toString(16).padStart(2, "0");
+      if (c >= 0x80 && c <= 0x9f) return "\\u" + c.toString(16).padStart(4, "0");
+      return ch === "'" || ch === "\\" ? "\\" + ch : ch;
+    }).join("") + "'";
+  }
+  return "'" + p.replace(/'/g, "'\\''") + "'";
 }
 
 export class Tabs {
@@ -433,7 +444,12 @@ export class Tabs {
             // or the text shown is the address itself.
             const shown = range ? linkText(term, range) : "";
             const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(uri);
-            if (local || shown && uri.replace(/\/$/, "").endsWith(shown.trim().replace(/\/$/, "").replace(/^https?:\/\//i, ""))) return this.onLink(uri, e.altKey);
+            // Shown text that is itself an address on the same host ("github.com/x") is safe;
+            // anything else ("README.md", "click here") asks first.
+            const t = shown.trim();
+            let same = false;
+            try { same = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i.test(t) && new URL(/^https?:/i.test(t) ? t : "https://" + t).host === new URL(uri).host; } catch { same = false; }
+            if (local || same) return this.onLink(uri, e.altKey);
             void ask(`The link “${shown.trim().slice(0, 80) || "this link"}” leads to:\n\n${uri.slice(0, 300)}`, { title: "Open this address?", okLabel: "Open", cancelLabel: "Cancel" })
               .then((ok) => { if (ok) this.onLink(uri, e.altKey); });
             return;
@@ -478,7 +494,7 @@ export class Tabs {
       const m = data.match(LOCAL_URL);
       if (m) { const u = m[m.length - 1].replace(/[).,;]+$/, "").replace("0.0.0.0", "localhost"); if (u !== tab.url) { tab.url = u; this.onChange(); } }
     };
-    const venv = settings.autoVenv && await this.venvAllowed(tab.cwd, ws);
+    const venv = settings.autoVenv ? await this.venvAllowed(tab.cwd, ws) : null;
     tab.ptyId = await invoke<number>("pty_spawn", {
       opts: { cols: term.cols, rows: term.rows, cwd: tab.cwd, shell: settings.shell || null, projectRoot: ws.root, venv, catchOpen: settings.catchOpen },
       onData: chan,
@@ -752,19 +768,20 @@ export class Tabs {
    * ships one would run code as soon as a terminal opens. Ask once per project, remember it.
    */
   private venvAsks = new Map<string, Promise<boolean>>();
-  private async venvAllowed(cwd: string, ws: Workspace): Promise<boolean> {
-    const known = settings.venvTrust[ws.root];
-    if (known !== undefined) return known;
+  /** The .venv this terminal may activate (asked once per environment, by its path), or null. */
+  private async venvAllowed(cwd: string, ws: Workspace): Promise<string | null> {
     const path = await invoke<string | null>("venv_path", { cwd, root: ws.root }).catch(() => null);
-    if (!path) return false;
-    let pending = this.venvAsks.get(ws.root);
+    if (!path) return null;
+    const known = settings.venvTrust[path];
+    if (known !== undefined) return known ? path : null;
+    let pending = this.venvAsks.get(path);
     if (!pending) {
       pending = ask(`${tilde(path)} has an activate script. Fawn can run it in every new terminal of ${ws.name}, so python and pip use this environment. Only allow this for projects you trust: the script can run any command.`,
         { title: "Use this project's Python environment?", okLabel: "Use It", cancelLabel: "Don't Use" })
-        .then((ok) => { updateSettings({ venvTrust: { ...settings.venvTrust, [ws.root]: ok } }); return ok; });
-      this.venvAsks.set(ws.root, pending);
+        .then((ok) => { updateSettings({ venvTrust: { ...settings.venvTrust, [path]: ok } }); return ok; });
+      this.venvAsks.set(path, pending);
     }
-    return pending;
+    return (await pending) ? path : null;
   }
 
   /**

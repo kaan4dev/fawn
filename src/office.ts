@@ -68,6 +68,15 @@ export async function openDoc(host: HTMLElement, path: string, alive: () => bool
   // altChunks would embed the document's own HTML in a same-origin frame: never render them.
   await renderAsync(bytes, page, undefined, { inWrapper: true, ignoreLastRenderedPageBreak: true, experimental: true, renderAltChunks: false });
   page.querySelectorAll("iframe, script, object, embed").forEach((n) => n.remove());
+  // docx-preview writes the document's styles into <style> elements, and a crafted style value
+  // can break out of its rule ("000;} body::before{…}") to paint fake UI over the whole app.
+  // Keep plain style rules only (no @font-face, @import...) and scope them to the document.
+  page.querySelectorAll("style").forEach((st) => {
+    const sheet = new CSSStyleSheet();
+    try { sheet.replaceSync(st.textContent ?? ""); } catch { st.remove(); return; }
+    const kept = [...sheet.cssRules].filter((r) => r instanceof CSSStyleRule).map((r) => r.cssText).join("\n");
+    st.textContent = `@scope (.doc-view) {\n${kept}\n}`;
+  });
   neuterLinks(page, openUrl);
 
   editBtn.onclick = async () => {

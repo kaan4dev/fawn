@@ -7,22 +7,35 @@ use std::process::Command;
 /// few seconds, so a folder from a zip must not be able to run commands through its .git/config.
 fn cmd(dir: &str) -> Command {
     let mut c = Command::new("/usr/bin/git");
-    c.args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "--no-optional-locks", "-C", dir])
+    c.args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "log.showSignature=false",
+        "-c", "core.pager=cat", "-c", "core.sshCommand=", "--no-optional-locks", "-C", dir])
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0");
     c
 }
 
-/// Repos whose local config defines programs to run (filters, fsmonitor, textconv) are left alone.
+/// Repos whose config defines programs to run are left alone. Git itself lists every setting
+/// that applies (included files, `includeIf`, worktree config, all scopes) without running any
+/// of them, so nothing can hide in a file the old text scan did not read.
 fn risky(dir: &str) -> bool {
-    let Some(top) = Command::new("/usr/bin/git").args(["--no-optional-locks", "-C", dir, "rev-parse", "--git-dir"]).env("GIT_CONFIG_NOSYSTEM", "1").output().ok()
-        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()) else { return false };
-    let git_dir = if Path::new(&top).is_absolute() { Path::new(&top).to_path_buf() } else { Path::new(dir).join(top) };
-    let conf = std::fs::read_to_string(git_dir.join("config")).unwrap_or_default().to_ascii_lowercase();
-    conf.lines().map(|l| l.trim().replace(' ', "")).any(|l| {
-        l.starts_with("fsmonitor=") || l.starts_with("[filter") || l.starts_with("textconv=") || l.starts_with("sshcommand=")
-            || l.starts_with("external=") || l.starts_with("[diff\"") || l.starts_with("pager=") || l.starts_with("editor=")
-    })
+    let Ok(out) = Command::new("/usr/bin/git").args(["--no-optional-locks", "-C", dir, "config", "--list", "--show-scope", "--includes", "-z"])
+        .env("GIT_CONFIG_NOSYSTEM", "1").output() else { return true };
+    if !out.status.success() { return false; } // not a repository: git is not run on it anyway
+    // Pairs of "scope", "key\nvalue". Only the repository's own settings (local, worktree and
+    // what they include) can be hostile; your global ones are yours.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let parts: Vec<&str> = text.split('\0').collect();
+    parts.chunks(2).any(|p| matches!(p[0], "local" | "worktree") && p.get(1).is_some_and(|kv| risky_key(kv.split('\n').next().unwrap_or(""))))
+}
+
+/// Settings that name a program git may run on its own.
+fn risky_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    (k.starts_with("filter.") && (k.ends_with(".clean") || k.ends_with(".smudge") || k.ends_with(".process")))
+        || k.ends_with(".textconv") || (k.starts_with("diff.") && k.ends_with(".command")) || k == "diff.external"
+        || k == "core.fsmonitor" || k == "core.sshcommand" || k == "core.pager" || k == "core.editor" || k == "core.hookspath"
+        || (k.starts_with("gpg.") && k.ends_with("program")) || k == "log.showsignature" || k.starts_with("pager.")
+        || k.starts_with("alias.") && k.contains('!') || k == "core.askpass" || k.starts_with("credential.") && k.ends_with(".helper") || k == "credential.helper"
 }
 
 fn git(dir: &str, args: &[&str]) -> Option<String> {
@@ -66,7 +79,7 @@ pub async fn git_status(path: String) -> GitStatus {
         };
         let branch = git(&top, &["branch", "--show-current"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let mut files = HashMap::new();
-        if let Some(out) = git(&top, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]) {
+        if let Some(out) = git(&top, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"]) {
             let mut parts = out.split('\0');
             while let Some(entry) = parts.next() {
                 if entry.len() < 4 {
@@ -144,7 +157,7 @@ pub struct Change {
 pub async fn git_changes(path: String) -> Result<Vec<Change>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let top = git(&path, &["rev-parse", "--show-toplevel"]).map(|s| s.trim().to_string()).ok_or("Not a git repository.")?;
-        let out = git(&top, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).ok_or("git status failed.")?;
+        let out = git(&top, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"]).ok_or("git status failed.")?;
         let mut list = vec![];
         let mut parts = out.split('\0');
         while let Some(e) = parts.next() {
@@ -225,7 +238,7 @@ pub async fn git_summary(path: String) -> Option<Summary> {
     tauri::async_runtime::spawn_blocking(move || {
         let top = git(&path, &["rev-parse", "--show-toplevel"])?.trim().to_string();
         let branch = git(&top, &["branch", "--show-current"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        let changed = git(&top, &["status", "--porcelain=v1"]).map(|s| s.lines().count()).unwrap_or(0);
+        let changed = git(&top, &["status", "--porcelain=v1", "--ignore-submodules=all"]).map(|s| s.lines().count()).unwrap_or(0);
         let (ahead, behind) = git(&top, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
             .and_then(|s| { let mut it = s.split_whitespace().map(|n| n.parse().unwrap_or(0)); Some((it.next()?, it.next()?)) })
             .unwrap_or((0, 0));
@@ -256,6 +269,15 @@ mod tests {
         assert!(risky(d), "fsmonitor runs a program");
         std::fs::write(&conf, format!("{base}[filter \"x\"]\n\tclean = sh -c id\n")).unwrap();
         assert!(risky(d), "filters run programs");
+        // Hidden in an included file, or in the worktree config: still found.
+        std::fs::write(dir.join(".git/evil.cfg"), "[filter \"y\"]\n\tclean = touch /tmp/pwned\n").unwrap();
+        std::fs::write(&conf, format!("{base}[include]\n\tpath = evil.cfg\n")).unwrap();
+        assert!(risky(d), "included files count");
+        std::fs::write(&conf, format!("{base}[extensions]\n\tworktreeConfig = true\n")).unwrap();
+        std::fs::write(dir.join(".git/config.worktree"), "[core]\n\tfsmonitor = touch /tmp/pwned\n").unwrap();
+        assert!(risky(d), "worktree config counts");
+        std::fs::write(&conf, format!("{base}[gpg]\n\tprogram = /tmp/evil\n[log]\n\tshowSignature = true\n")).unwrap();
+        assert!(risky(d), "signature checks run a program");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

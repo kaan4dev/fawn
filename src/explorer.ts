@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { humanSize } from "./util";
+import { humanSize, openExternal } from "./util";
 import { icon } from "./icons";
 
 interface Entry { name: string; path: string; dir: boolean; size: number }
@@ -32,7 +32,7 @@ export class FileTree {
     list.addEventListener("click", (e) => this.click(e as MouseEvent));
     list.addEventListener("dblclick", (e) => {
       const r = this.rowAt(e);
-      if (r && !r.e.dir) invoke("open_external", { path: r.e.path });
+      if (r && !r.e.dir) void openExternal(r.e.path);
     });
     list.addEventListener("contextmenu", (e) => {
       const r = this.rowAt(e);
