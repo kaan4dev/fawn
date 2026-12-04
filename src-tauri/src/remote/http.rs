@@ -176,7 +176,7 @@ impl Stopper {
 }
 impl Drop for Stopper { fn drop(&mut self) { self.stop(); } }
 
-pub struct Server { pub rx: Receiver<Request>, pub stopper: Arc<Stopper>, #[cfg(test)] addr: SocketAddr }
+pub struct Server { pub rx: Receiver<Request>, pub stopper: Arc<Stopper>, #[cfg(test)] addr: SocketAddr, #[cfg(test)] counts: Arc<Mutex<Counts>> }
 
 impl Server {
     pub fn bind(addr: &str, port: u16) -> std::io::Result<Server> {
@@ -186,6 +186,8 @@ impl Server {
         let alive = Arc::new(AtomicBool::new(true));
         let (tx, rx) = sync_channel::<Request>(QUEUE);
         let counts = Arc::new(Mutex::new(Counts::default()));
+        #[cfg(test)]
+        let counted = counts.clone();
         let a = alive.clone();
         // Non-blocking accept, checked a few times a second: stopping never depends on being
         // able to connect to ourselves (the address may be gone when Tailscale stops).
@@ -211,11 +213,14 @@ impl Server {
                 std::thread::spawn(move || handle(stream, slot, tx));
             }
         });
-        Ok(Server { rx, stopper: Arc::new(Stopper { alive, accept: Mutex::new(Some(accept)) }), #[cfg(test)] addr: local })
+        Ok(Server { rx, stopper: Arc::new(Stopper { alive, accept: Mutex::new(Some(accept)) }), #[cfg(test)] addr: local, #[cfg(test)] counts: counted })
     }
 
     #[cfg(test)]
     pub fn local_addr(&self) -> SocketAddr { self.addr }
+    /// Connections the server holds right now (each has at most one thread).
+    #[cfg(test)]
+    pub fn held(&self) -> Arc<dyn Fn() -> usize + Send + Sync> { let c = self.counts.clone(); Arc::new(move || c.lock().unwrap().total) }
 }
 
 #[cfg(test)]

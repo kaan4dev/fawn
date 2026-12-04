@@ -68,6 +68,8 @@ A fourth review (December 2026, phone control only, by someone trying to break i
 
 A fifth review checked the new server the same way and found nothing severe. Its smaller findings are fixed: restarting no longer gives fresh PIN guesses, a client trickling bytes cannot hold a connection past two seconds, nothing happens after the deadline even mid-request, the phone takes only a real 64-digit key from a link (and asks before replacing one), random bytes come from the kernel without opening a file, and only photos may be larger than 64 KB.
 
+A sixth review (December 2026, a penetration test of the finished feature) found nothing critical, high or medium: no request without the key and a PIN session reached the app, and nothing crashed. Its small findings are fixed: Reset Pairing keeps the wrong-PIN count, a photo is not saved once phone control is off, the 100-photo cap holds under parallel uploads, and an action the server already gave up on (after 5 seconds) is not carried out later. If restarting phone control fails, it is turned off cleanly and phone queues pause. The attack tests now also send 2,400 malformed requests from 16 threads at once, race requests against Turn Off, and check that a flood of idle connections holds at most 8 connections.
+
 ## What remains
 
 - **The phone itself.** If the phone is unlocked and an attacker also knows the PIN, they have the access you have. Use a phone passcode and a PIN that is not your phone's.

@@ -1,6 +1,6 @@
 //! Phone control. When turned on, a tiny web server lets a paired phone see the terminals and
-//! type into them. Defences, in order: it listens only on the Tailscale address (unless Wi-Fi is
-//! explicitly allowed), every request needs the 256-bit pairing key, every session starts with a
+//! type into them. Defences, in order: it listens only on the Tailscale address (there is no
+//! plain Wi-Fi mode), every request needs the 256-bit pairing key, every session starts with a
 //! PIN (5 wrong PINs turn phone control off), sessions and the whole feature expire, other web
 //! sites are refused by Host, and only a fixed set of actions exists. Every action is reported
 //! to the webview, which logs it and notifies the Mac. The HTTP layer (`http.rs`) is Fawn's
@@ -49,7 +49,11 @@ impl Drop for Running {
 }
 
 #[derive(Serialize, Clone)]
-struct Ask { id: u64, action: String, body: String }
+struct Ask {
+    id: u64, action: String, body: String,
+    /// ms since the epoch: after this the server has given up, so the app must not act.
+    deadline: u64,
+}
 
 /// Security events for the activity log: paired, pin-failed, locked, expired.
 #[derive(Serialize, Clone)]
@@ -251,7 +255,7 @@ fn pairing_token() -> String {
     }
 }
 
-/// Turn phone control on. Needs a PIN; listens on Tailscale only unless `wifi` is allowed.
+/// Turn phone control on. Needs a PIN; listens on the Tailscale address only (`wifi` is ignored).
 #[tauri::command]
 pub fn remote_start(app: AppHandle, state: State<'_, Remote>, opts: StartOpts) -> Result<Info, String> {
     remote_stop(state.clone());
@@ -297,9 +301,10 @@ pub fn remote_start(app: AppHandle, state: State<'_, Remote>, opts: StartOpts) -
 
 /// Forget the pairing: phones paired before stop working. Restarts with a new link if on.
 #[tauri::command]
-pub fn remote_reset(app: AppHandle, state: State<'_, Remote>) -> Result<Info, String> {
+pub fn remote_reset(app: AppHandle, state: State<'_, Remote>, failures: Option<u32>) -> Result<Info, String> {
     let _ = security_framework::passwords::delete_generic_password(KEYCHAIN, "phone-pairing");
-    let running = state.inner.lock().unwrap().as_ref().map(|r| StartOpts { keep_awake: r.awake.is_some(), wifi: false, until: r.until, failures: 0 });
+    // Wrong PINs keep counting within the window: a new key does not mean new guesses.
+    let running = state.inner.lock().unwrap().as_ref().map(|r| StartOpts { keep_awake: r.awake.is_some(), wifi: false, until: r.until, failures: failures.unwrap_or(0) });
     match running { Some(o) => remote_start(app, state, o), None => Ok(remote_info(state)) }
 }
 
@@ -336,7 +341,8 @@ fn app_hooks(app: AppHandle, pending: Pending) -> Hooks {
             let id = next_id.fetch_add(1, Ordering::SeqCst);
             let (tx, rx) = mpsc::channel();
             pending.lock().unwrap().insert(id, tx);
-            let _ = a2.emit("remote-request", Ask { id, action, body });
+            let deadline = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) + 5000;
+            let _ = a2.emit("remote-request", Ask { id, action, body, deadline });
             let answer = rx.recv_timeout(Duration::from_secs(5)).unwrap_or((504, r#"{"error":"Fawn did not answer."}"#.into()));
             pending.lock().unwrap().remove(&id);
             answer
@@ -456,13 +462,15 @@ fn handle(ctx: &Ctx, mut req: http::Request) {
     if parsed.action != "photo" && raw.len() > 64 * 1024 { return json(req, 413, "{}"); }
     const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo"];
     if !ALLOWED.contains(&parsed.action.as_str()) { return json(req, 400, "{}"); }
+    // Reading the body took time: check that phone control is still on before doing anything.
+    if !ctx.on() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
     if parsed.action == "photo" {
         match (ctx.hooks.photo)(&parsed.body) {
             Ok(path) => { parsed.action = "attach".into(); parsed.body = serde_json::json!({ "key": parsed.body.get("key"), "path": path }); }
             Err(e) => return json(req, 400, &serde_json::json!({ "error": e }).to_string()),
         }
     }
-    // Reading the body took time: check again that phone control is still on.
+    // Saving a photo took time too: check once more.
     if !ctx.on() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }
     let (status, body) = (ctx.hooks.ask)(parsed.action, parsed.body.to_string());
     json(req, status, &body);
@@ -478,6 +486,9 @@ fn save_photo(app: &AppHandle, body: &serde_json::Value) -> Result<String, Strin
     let ext = photo_ext(&bytes).ok_or("Only JPEG, PNG and HEIC photos can be sent.")?;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("attachments");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // One photo at a time, so parallel uploads cannot all pass the count below.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     // Photos from the phone go after a week, and at most 100 are kept: no filling the disk.
     let mut photos: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir).map(|rd| rd.flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("phone-"))
@@ -604,7 +615,7 @@ mod attacks {
     use std::sync::atomic::AtomicUsize;
     use std::io::Write;
 
-    struct Target { base: String, addr: std::net::SocketAddr, key: String, asked: Arc<AtomicUsize>, events: Arc<Mutex<Vec<&'static str>>>, stopped: Arc<AtomicUsize>, stopper: Arc<http::Stopper> }
+    struct Target { held: Arc<dyn Fn() -> usize + Send + Sync>, base: String, addr: std::net::SocketAddr, key: String, asked: Arc<AtomicUsize>, events: Arc<Mutex<Vec<&'static str>>>, stopped: Arc<AtomicUsize>, stopper: Arc<http::Stopper> }
 
     fn start() -> Target { start_with(now() + 3600, 0) }
     fn start_until(until: u64) -> Target { start_with(until, 0) }
@@ -612,6 +623,7 @@ mod attacks {
     fn start_with(until: u64, failures: u32) -> Target {
         let server = http::Server::bind("127.0.0.1", 0).unwrap();
         let addr = server.local_addr();
+        let held = server.held();
         let base = format!("http://{addr}");
         let key = random_token();
         let salt = "testsalt".to_string();
@@ -631,7 +643,7 @@ mod attacks {
         let k = key.clone();
         let (rx, alive) = (server.rx, stopper.alive());
         std::thread::spawn(move || serve(rx, alive, k, "127.0.0.1".into(), until, pin, failures, hooks));
-        Target { base, addr, key, asked, events, stopped, stopper }
+        Target { held, base, addr, key, asked, events, stopped, stopper }
     }
 
     /// Send raw bytes and return what came back (empty when the server closed the connection).
@@ -828,5 +840,91 @@ mod attacks {
             if c.read(&mut buf).map(|n| n == 0).unwrap_or(true) { closed = true; break; }
         }
         assert!(closed, "connection still held after {:?}", started.elapsed());
+    }
+
+    /// Malformed and hostile requests, sent from 16 threads at once: none may reach the app,
+    /// nothing may crash, and the server must still answer afterwards.
+    #[test]
+    fn fuzzed_requests_never_reach_the_app() {
+        use std::io::Read;
+        let t = Arc::new(start());
+        let mut seed: u64 = 0x5eed_f00d;
+        let mut rnd = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let heads = ["POST /api HTTP/1.1", "POST /pin HTTP/1.1", "GET / HTTP/1.1", "POST /api HTTP/1.0", "POST http://127.0.0.1/api HTTP/1.1",
+            "POST /api%00 HTTP/1.1", "POST /%2e%2e/api HTTP/1.1", "POST /api HTTP/2", "post /api HTTP/1.1", "POST  /api HTTP/1.1", "OPTIONS /api HTTP/1.1"];
+        let extras = ["Host: 127.0.0.1", "Host: evil.example", "Host: 127.0.0.1\r\nHost: evil", "X-Fawn-Token: wrong", "X-Fawn-Session: forged",
+            "Content-Length: -1", "Content-Length: 99999999999999999999", "Content-Length: 5\r\nContent-Length: 50", "Content-Length: +5", "Content-Length: 0x10",
+            "Transfer-Encoding: chunked", " folded: line", "X-A: \u{0}nul", "Content-Length: 3"];
+        let mut cases: Vec<Vec<u8>> = vec![];
+        for i in 0..2400 {
+            let mut req = heads[(rnd() % heads.len() as u64) as usize].to_string();
+            for _ in 0..(rnd() % 5) { req.push_str("\r\n"); req.push_str(extras[(rnd() % extras.len() as u64) as usize]); }
+            if i % 3 == 0 { req.push_str(&format!("\r\nX-Fawn-Token: {}", t.key)); } // the key alone is never enough
+            let ending = ["\r\n\r\n", "\n\n", "\r\n", ""][(rnd() % 4) as usize];
+            let mut bytes = (req + ending).into_bytes();
+            bytes.extend((0..(rnd() % 64)).map(|_| (rnd() % 256) as u8)); // random body or trailing junk
+            if i % 7 == 0 { bytes.extend_from_slice(b"POST /api HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); } // pipelined
+            if i % 11 == 0 { bytes = (0..(rnd() % 300)).map(|_| (rnd() % 256) as u8).collect(); }
+            cases.push(bytes);
+        }
+        let cases = Arc::new(cases);
+        let threads: Vec<_> = (0..16).map(|n| {
+            let (t, cases) = (t.clone(), cases.clone());
+            std::thread::spawn(move || {
+                for c in cases.iter().skip(n).step_by(16) {
+                    let Ok(mut s) = std::net::TcpStream::connect(t.addr) else { continue };
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(6)));
+                    let _ = s.write_all(c);
+                    let _ = s.shutdown(std::net::Shutdown::Write);
+                    let mut out = vec![];
+                    let _ = s.read_to_end(&mut out);
+                }
+            })
+        }).collect();
+        for th in threads { th.join().unwrap(); }
+        assert_eq!(t.asked.load(Ordering::SeqCst), 0, "a fuzzed request reached the app");
+        assert!(page_works(&t), "still serving after {} hostile requests", cases.len());
+        let s = session(&t);
+        assert_eq!(post(&t, "/api", &t.key, &s, r#"{"action":"state","body":{}}"#, None).0, 200, "and still works for the real phone");
+    }
+
+    /// Requests racing "Turn Off": once stop() has returned (plus a moment for requests that had
+    /// already passed the last check), nothing more reaches the app.
+    #[test]
+    fn nothing_reaches_the_app_after_turning_off() {
+        let t = Arc::new(start());
+        let s = session(&t);
+        let run = Arc::new(AtomicBool::new(true));
+        let workers: Vec<_> = (0..8).map(|_| {
+            let (t, s, run) = (t.clone(), s.clone(), run.clone());
+            std::thread::spawn(move || while run.load(Ordering::SeqCst) {
+                let _ = ureq::post(&format!("{}/api", t.base)).timeout(Duration::from_secs(2)).set("X-Fawn-Token", &t.key).set("X-Fawn-Session", &s)
+                    .send_string(r#"{"action":"state","body":{}}"#);
+            })
+        }).collect();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(t.asked.load(Ordering::SeqCst) > 0, "the race really ran");
+        t.stopper.stop();
+        std::thread::sleep(Duration::from_millis(100));
+        let at_stop = t.asked.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(800));
+        run.store(false, Ordering::SeqCst);
+        for w in workers { w.join().unwrap(); }
+        assert_eq!(t.asked.load(Ordering::SeqCst), at_stop, "a request reached the app after phone control turned off");
+    }
+
+    /// A flood of idle connections without the key: the server holds at most 8 from one address
+    /// (one thread each), closes the rest at once, and lets go of all of them in 5 seconds.
+    #[test]
+    fn idle_floods_hold_a_bounded_number_of_connections() {
+        let t = start();
+        let flood: Vec<_> = (0..200).filter_map(|_| std::net::TcpStream::connect(t.addr).ok()).collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let held = (t.held)();
+        assert!(held <= 8, "holding {held} connections from one address");
+        std::thread::sleep(Duration::from_millis(5200));
+        assert_eq!((t.held)(), 0, "idle connections are dropped after the 5-second head limit");
+        drop(flood);
+        assert!(page_works(&t));
     }
 }

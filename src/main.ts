@@ -1070,13 +1070,13 @@ setInterval(async () => {
 }, 60_000);
 
 // ---------- phone control: answer requests relayed by the Rust server ----------
-interface RemoteAsk { id: number; action: string; body: string }
+interface RemoteAsk { id: number; action: string; body: string; deadline: number }
 const KEYS: Record<string, string> = { enter: "\r", esc: "\x1b", up: "\x1b[A", down: "\x1b[B", tab: "\t", "ctrl-c": "\x03" };
 function phoneStatus(t: Tab) {
   if (performance.now() - t.lastOutput < 1500) return "busy";
   return t.unseen ? "ready" : "";
 }
-listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
+listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }) => {
   let b: any = {};
   try { b = JSON.parse(body || "{}"); } catch { /* empty */ }
   const tab = b.key !== undefined ? tabs.tabs.find((t) => t.key === Number(b.key)) : undefined;
@@ -1086,8 +1086,10 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body } }) => {
     if (status < 300 && what) logPhone(what);
     return invoke("remote_respond", { id, status, body: JSON.stringify(data) });
   };
-  // A request that was on its way when phone control turned off does nothing.
+  // A request that was on its way when phone control turned off does nothing, and neither does
+  // one the server already gave up on (the phone was told it failed and may send it again).
   if (!settings.remote) return reply(410, { error: "Phone control is off on the Mac." });
+  if (Date.now() > deadline) return reply(504, { error: "Fawn did not answer in time." });
   if (action === "state") {
     return reply(200, {
       active: tabs.workspaces.indexOf(tabs.activeWs),
@@ -1195,6 +1197,18 @@ async function startRemote(): Promise<RemoteInfo> {
   logPhone(`Phone control turned on through Tailscale until ${new Date(until * 1000).toLocaleString()}.`, false);
   return info;
 }
+/**
+ * Restart within the same window (new sessions, same deadline and PIN count). If that fails,
+ * phone control is already off: say so and pause the phone's queues, never leave it half on.
+ */
+async function restartRemote() {
+  try {
+    await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } });
+  } catch (e) {
+    await stopRemote(`Phone control turned off: it could not restart (${e}).`);
+    throw e;
+  }
+}
 async function stopRemote(reason = "Phone control turned off.") {
   await invoke("remote_stop");
   updateSettings({ remote: false, remoteUntil: 0 });
@@ -1220,7 +1234,7 @@ async function drawRemote(info?: RemoteInfo) {
       pin.value = "";
       logPhone("The phone PIN was changed.", false);
       // A running server read the old PIN at start: restart it (same pairing, same deadline).
-      if (info!.on && settings.remoteUntil > Date.now() / 1000) await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } });
+      if (info!.on && settings.remoteUntil > Date.now() / 1000) await restartRemote();
       else if (info!.on) await stopRemote("Phone control turned off: its time limit had passed.");
       void drawRemote();
     }
@@ -1250,14 +1264,14 @@ async function drawRemote(info?: RemoteInfo) {
       btn("Turn Off", async () => { await stopRemote(); void drawRemote(); }),
       btn("Sign Out Phones", async () => {
         // Restarting drops every session: each phone must enter the PIN again.
-        await invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } }).catch(fail);
-        logPhone("Signed out all phones; they need the PIN again.", false);
+        try { await restartRemote(); logPhone("Signed out all phones; they need the PIN again.", false); } catch (e) { fail(e); }
         void drawRemote();
       }),
       btn("Reset Pairing", async () => {
         if (!(await ask("Phones paired before will stop working. You will need to scan the new code.", { title: "Reset pairing?", okLabel: "Reset", cancelLabel: "Cancel" }))) return;
         logPhone("Pairing was reset; old phone links no longer work.", false);
-        void drawRemote(await invoke<RemoteInfo>("remote_reset"));
+        try { void drawRemote(await invoke<RemoteInfo>("remote_reset", { failures: settings.remotePinFailures })); }
+        catch (e) { await stopRemote(`Phone control turned off: it could not restart with the new pairing (${e}).`); fail(e); void drawRemote(); }
       }),
     );
     box.appendChild(row);
@@ -1293,7 +1307,7 @@ if (settings.remote) {
   if (settings.remoteUntil > Date.now() / 1000) {
     invoke("remote_start", { opts: { keepAwake: settings.keepAwake, wifi: false, until: settings.remoteUntil, failures: settings.remotePinFailures } })
       .then(() => logPhone(`Phone control is on again after Fawn restarted, until ${new Date(settings.remoteUntil * 1000).toLocaleString()}.`))
-      .catch((e) => { updateSettings({ remote: false, remoteUntil: 0 }); logPhone(`Phone control did not restart: ${e}`); });
+      .catch((e) => { updateSettings({ remote: false, remoteUntil: 0 }); pausePhoneQueues(); logPhone(`Phone control did not restart: ${e}`); });
   } else updateSettings({ remote: false, remoteUntil: 0 });
 }
 
