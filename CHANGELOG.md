@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- ⌘-click opens file names Claude prints as links (blue): they link to plain paths like `datahub-ops/notes.txt`, which Fawn ignored before. They resolve like other paths: next to the terminal, at the project root, or the project file that ends with the path.
+
 ## 0.12.2
 
 Phone control, after a review by someone trying to break it (details in docs/phone-security.md):

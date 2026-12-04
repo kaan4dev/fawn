@@ -437,7 +437,10 @@ export class Tabs {
             return;
           }
           const m = uri.match(/^file:\/\/(?:localhost)?(\/[^#?]*)(?:#L?(\d+))?/i);
-          if (m) { try { this.onFileLink(decodeURIComponent(m[1]), Number(m[2] ?? 0)); } catch { /* bad escape */ } }
+          if (m) { try { this.onFileLink(decodeURIComponent(m[1]), Number(m[2] ?? 0)); } catch { /* bad escape */ } return; }
+          // Claude links file names to plain paths ("datahub-ops/notes.txt", "~/x.md", "/abs:12"):
+          // resolve them like any path printed in the terminal.
+          if (!/^[a-z][\w+.-]*:/i.test(uri)) void this.openLinkedPath(tab, uri);
         },
       },
     });
@@ -760,6 +763,32 @@ export class Tabs {
       this.venvAsks.set(ws.root, pending);
     }
     return pending;
+  }
+
+  /**
+   * A path an agent linked (OSC 8 with a plain path): next to the terminal, at the project
+   * root, or (written relative to a subfolder) the project file that ends with it.
+   */
+  private async openLinkedPath(t: Tab, raw: string) {
+    let p = raw.trim();
+    try { p = decodeURIComponent(p); } catch { /* keep as written */ }
+    const lm = p.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)$/);
+    const line = lm ? Number(lm[2] ?? lm[3]) : 0;
+    if (lm) p = lm[1];
+    if (!p) return;
+    if (p.startsWith("~/")) p = homeDir + p.slice(1);
+    const rel = p.replace(/^\.\//, "");
+    const candidates = p.startsWith("/") ? [p] : [`${t.cwd}/${rel}`, `${t.ws.root}/${rel}`];
+    const kinds = await invoke<number[]>("paths_exist", { paths: candidates }).catch(() => [] as number[]);
+    let i = kinds.findIndex((k) => k > 0);
+    let path = i >= 0 ? candidates[i] : "";
+    if (!path && !p.startsWith("/") && !rel.startsWith("..")) {
+      path = (await invoke<(string | null)[]>("find_in_project", { root: t.ws.root, rels: [rel] }).catch(() => [null]))[0] ?? "";
+      i = path ? 0 : -1;
+    }
+    if (!path) return;
+    if (kinds[i] === 2) invoke("reveal_in_finder", { path });
+    else this.onFileLink(path, line);
   }
 
   /** Type a prompt into an agent as a paste, then press Enter. */
