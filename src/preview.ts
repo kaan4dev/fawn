@@ -1,9 +1,9 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { EditorView, lineNumbers, highlightSpecialChars, drawSelection, keymap } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Compartment, Text, type StateCommand } from "@codemirror/state";
 import { LanguageDescription, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { search, searchKeymap, highlightSelectionMatches, gotoLine } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
 import { marked } from "marked";
 import { humanSize, safeHtml, neuterLinks, writeOwn } from "./util";
@@ -76,6 +76,11 @@ const PANEL_THEME = EditorView.theme({
 
 type FileContent = { kind: "text"; content: string; truncated: boolean } | { kind: "binary"; size: number };
 
+/** A file you edited and left without saving: kept, undo history and all, until you save or discard it. */
+interface Draft { state: EditorState; disk: Text; stamp: string; conflict: boolean }
+/** The file open in the editor right now. `disk` is the text it was loaded from (or last saved as). */
+interface Current { path: string; name: string; disk: Text; conflict: boolean; dirty: boolean; comparing: boolean }
+
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|icns|heic|heif|avif|tiff?)$/i;
 const IMAGE_TYPE: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
@@ -129,8 +134,12 @@ export class Preview {
     const s = await invoke<string>("file_stamp", { path }).catch(() => "");
     if (path !== this.path || path !== this.stampPath || !s || s === this.stamp) return;
     this.stamp = s;
-    // Never throw away the user's own unsaved edits; the next save simply overwrites.
-    if (this.editedPath || this.body.querySelector("[data-unsaved]")) return;
+    // Never throw away your unsaved edits: say that the file changed and let you choose.
+    if (this.cur?.path === path && this.view && !this.view.state.doc.eq(this.cur.disk)) {
+      this.cur.conflict = true;
+      return this.conflictBar();
+    }
+    if (this.body.querySelector("[data-unsaved]")) return;
     const scroller = this.view?.scrollDOM ?? this.body;
     const top = scroller.scrollTop;
     const sel = this.view?.state.selection.main.head ?? -1;
@@ -147,6 +156,7 @@ export class Preview {
   }
 
   clear() {
+    this.stash();
     this.token++;
     this.path = null;
     this.reset();
@@ -158,6 +168,8 @@ export class Preview {
   }
 
   private reset() {
+    this.stash();
+    this.viewIsFile = false;
     this.view?.destroy();
     this.view = null;
     this.body.replaceChildren();
@@ -182,7 +194,7 @@ export class Preview {
   /** A panel built by someone else (overview, git review, secrets…), shown like any preview. */
   async showCustom(key: string, title: string, tip: string, build: (host: HTMLElement, alive: () => boolean) => void | Promise<void>) {
     const my = ++this.token;
-    this.editedPath = null;
+    this.stash();
     this.path = key;
     this.reset();
     this.head(title, tip, false);
@@ -409,14 +421,18 @@ export class Preview {
 
   async show(path: string, changed = false, keepMode = false, line = 0) {
     const my = ++this.token;
-    this.editedPath = null;
+    this.stash();
     const name = path.split("/").pop() ?? path;
     if (!keepMode && path !== this.path) this.mode = "default";
+    // Unsaved edits to a Markdown file are text: show them as text.
+    const draft = this.drafts.get(path);
+    if (draft && MD.test(name) && this.mode === "default") this.mode = "source";
     this.changed = changed;
     if (this.mode === "changes" && !changed) this.mode = "default";
     this.path = path;
     this.watch();
-    void this.takeStamp(path);
+    // A draft remembers which version of the file it was based on, so a newer one is noticed.
+    if (draft?.stamp) { this.stampPath = path; this.stamp = draft.stamp; } else void this.takeStamp(path);
     this.nameEl.textContent = name;
     this.nameEl.title = path;
     this.nameEl.classList.remove("none");
@@ -539,9 +555,11 @@ export class Preview {
       div.innerHTML = await safeHtml(await marked.parse(data.content));
       if (my !== this.token) return;
       neuterLinks(div, (url) => invoke("open_url", { url }));
+      if (!data.truncated) this.renderedBar(div, path, my);
       return this.body.appendChild(div);
     }
 
+    this.viewIsFile = true;
     return this.code(data.content, name, my, line, !data.truncated);
   }
 
@@ -609,56 +627,303 @@ export class Preview {
     this.body.append(n, img);
   }
 
-  /** Unsaved edits in the code editor: ask before they are thrown away. */
-  private editedPath: string | null = null;
-  async confirmLeave(): Promise<boolean> {
-    if (!this.editedPath || !this.view) return true;
-    const name = this.editedPath.split("/").pop();
-    const save = await ask(`Save your changes to ${name}?`, { title: "Unsaved changes", kind: "warning", okLabel: "Save", cancelLabel: "Discard" });
-    if (save) await this.saveCode();
-    this.editedPath = null;
+  // ---------- editing files: drafts, saving, a newer version on disk ----------
+  private drafts = new Map<string, Draft>();
+  private cur: Current | null = null;
+  /** True while the editor shows the file itself (not a diff, an archive listing, a plist). */
+  private viewIsFile = false;
+  private cmp = new Compartment();
+  private marks = new Compartment();
+  /** Unsaved edits appeared or went away somewhere: redraw the tabs. */
+  onDirty: () => void = () => {};
+  /** Who most likely changed a file on disk ("Claude", "Codex"), or "" when unknown. */
+  whoChanged: (path: string) => string = () => "";
+  /** ⌘L in the editor: hand the selection to the agent. */
+  onSendSelection: () => void = () => {};
+  /** The agent the selection would go to ("Claude", "Codex"), or "". */
+  agentName: () => string = () => "";
+  /** A file got a new name (notes.txt → notes.md): update the tabs that point at it. */
+  onRenamed: (from: string, to: string) => void = () => {};
+
+  /**
+   * Selecting text in rendered Markdown shows the same bar as the editor. A button switches to the
+   * source with that text selected, then formats it (or hands it to the agent).
+   */
+  private renderedBar(div: HTMLElement, path: string, my: number) {
+    let bar: HTMLElement | null = null;
+    const hide = () => { bar?.remove(); bar = null; };
+    div.addEventListener("mousedown", hide);
+    div.addEventListener("keydown", hide);
+    div.addEventListener("mouseup", () => setTimeout(async () => {
+      const sel = getSelection();
+      const text = sel?.toString().trim() ?? "";
+      if (!sel || !sel.rangeCount || !text || !div.contains(sel.anchorNode) || my !== this.token) return;
+      const fb = await import("./formatbar");
+      if (my !== this.token) return;
+      hide();
+      const act = (cmd: StateCommand | null) => { hide(); void this.editFromRendered(path, text, cmd); };
+      bar = fb.barDom("md", this.agentName(), (cmd) => act(cmd), () => act(null), () => void navigator.clipboard.writeText(sel.toString()));
+      bar.classList.add("floating");
+      this.body.appendChild(bar);
+      const r = sel.getRangeAt(0).getBoundingClientRect(), host = this.body.getBoundingClientRect();
+      const left = Math.max(8, Math.min(r.left - host.left, host.width - bar.offsetWidth - 8));
+      const above = r.top - host.top - bar.offsetHeight - 8;
+      bar.style.left = `${left}px`;
+      bar.style.top = `${(above < 4 ? r.bottom - host.top + 8 : above) + this.body.scrollTop}px`;
+    }, 0));
+  }
+
+  private async editFromRendered(path: string, text: string, cmd: StateCommand | null) {
+    this.mode = "source";
+    await this.show(path, this.changed, true);
+    const view = this.view as EditorView | null;
+    if (!view || this.path !== path) return;
+    // The rendered text has no Markdown marks; find it in the source, or at least its first line.
+    const doc = view.state.doc.toString();
+    let at = doc.indexOf(text), len = text.length;
+    if (at < 0) { const first = text.split("\n")[0].trim(); at = first ? doc.indexOf(first) : -1; len = first.length; }
+    view.focus();
+    if (at < 0) return;
+    view.dispatch({ selection: { anchor: at, head: at + len }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
+    if (cmd) cmd(view); else this.onSendSelection();
+  }
+
+  /** Plain text cannot hold bold or headings: offer to turn the file into Markdown, then format. */
+  private async toMarkdown(then: StateCommand) {
+    const c = this.cur;
+    if (!c || !this.view) return;
+    const next = c.name.replace(/\.[^.]*$/, "") + ".md";
+    if (!(await ask(`Plain text files cannot keep bold, italic, headings or lists. Turn ${c.name} into ${next}, a Markdown file that can? The text stays the same.`,
+      { title: "Turn into Markdown?", okLabel: "Turn into Markdown", cancelLabel: "Cancel" }))) return;
+    if (this.cur !== c || !this.view) return;
+    const sel = this.view.state.selection;
+    if (c.dirty && !(await this.saveCode())) return;
+    let to: string;
+    try { to = await invoke<string>("change_extension", { path: c.path, ext: "md" }); }
+    catch (e) { return void message(String(e), { title: "Could not turn it into Markdown", kind: "error" }); }
+    this.cur = null; // just saved: nothing to keep as a draft
+    this.onRenamed(c.path, to);
+    this.mode = "source";
+    await this.show(to, this.changed, true);
+    const view = this.view as EditorView | null;
+    if (!view || this.path !== to) return;
+    try { view.dispatch({ selection: sel }); } catch { /* the text changed meanwhile */ }
+    then(view);
+    view.focus();
+  }
+
+  /** Kept for callers from before drafts existed: leaving a file never loses edits now. */
+  async confirmLeave(): Promise<boolean> { return true; }
+
+  isDirty(path: string) { return this.drafts.has(path) || (this.cur?.path === path && this.cur.dirty); }
+  dirtyPaths(): string[] { return [...new Set([...this.drafts.keys(), ...(this.cur?.dirty ? [this.cur.path] : [])])]; }
+
+  /** Leaving the open file: keep its edits as a draft, or forget the draft once it matches disk again. */
+  private stash() {
+    const c = this.cur;
+    if (!c || !this.view) return;
+    this.cur = null;
+    if (c.comparing) this.view.dispatch({ effects: this.cmp.reconfigure([]) });
+    if (this.view.state.doc.eq(c.disk)) {
+      if (this.drafts.delete(c.path)) this.onDirty();
+    } else {
+      this.drafts.set(c.path, { state: this.view.state, disk: c.disk, stamp: this.stampPath === c.path ? this.stamp : "", conflict: c.conflict });
+      this.onDirty();
+    }
+  }
+
+  private updateDirty() {
+    const c = this.cur;
+    if (!c || !this.view) return;
+    const dirty = !this.view.state.doc.eq(c.disk);
+    if (dirty === c.dirty) return;
+    c.dirty = dirty;
+    if (this.path === c.path) {
+      this.nameEl.textContent = (dirty ? "● " : "") + c.name;
+      this.nameEl.classList.toggle("edited", dirty);
+      this.nameEl.title = dirty ? `${c.path}\nEdited. ⌘S saves.` : c.path;
+    }
+    this.onDirty();
+  }
+
+  /** Throw away the edits to a file and show what is on disk. */
+  discard(path: string) {
+    this.drafts.delete(path);
+    if (this.cur?.path === path) {
+      this.cur = null;
+      if (this.path === path) void this.show(path, this.changed, true);
+    }
+    this.onDirty();
+  }
+
+  /** Save a file's edits, whether it is on screen or a draft. False when you chose not to. */
+  async saveFile(path: string, force = false): Promise<boolean> {
+    if (this.cur?.path === path) return this.saveCode(force);
+    const d = this.drafts.get(path);
+    if (!d) return true;
+    const now = await invoke<string>("file_stamp", { path }).catch(() => "");
+    if (!force && d.stamp && now && now !== d.stamp) return false;
+    await writeOwn(path, new TextEncoder().encode(d.state.doc.toString()));
+    this.drafts.delete(path);
+    this.onDirty();
     return true;
   }
 
-  private async saveCode() {
-    if (!this.view || !this.editedPath) return;
-    const path = this.editedPath;
-    await writeOwn(path, new TextEncoder().encode(this.view.state.doc.toString()));
-    this.editedPath = null;
-    this.nameEl.textContent = path.split("/").pop() ?? path;
-    this.nameEl.classList.remove("edited");
+  /** Save everything unsaved. Files that also changed on disk are listed and saved only if you agree. */
+  async saveAll(): Promise<boolean> {
+    const held: string[] = [];
+    for (const p of this.dirtyPaths()) if (!(await this.saveFile(p))) held.push(p);
+    if (!held.length) return true;
+    const names = held.map((p) => p.split("/").pop()).join(", ");
+    if (!(await ask(`${names} also changed on disk after you started editing. Saving replaces those changes with yours.`,
+      { title: "Save over newer versions?", kind: "warning", okLabel: "Save Anyway", cancelLabel: "Cancel" }))) return false;
+    for (const p of held) await this.saveFile(p, true);
+    return true;
+  }
+
+  private async saveCode(force = false): Promise<boolean> {
+    const c = this.cur;
+    if (!c || !this.view) return true;
+    const view = this.view;
+    if (!force) {
+      // A change in the last moment (before the next check) counts too.
+      const now = await invoke<string>("file_stamp", { path: c.path }).catch(() => "");
+      if (now && this.stampPath === c.path && this.stamp && now !== this.stamp && !c.conflict) {
+        this.stamp = now;
+        c.conflict = true;
+        this.conflictBar();
+        return false;
+      }
+      if (c.conflict && !c.comparing && !(await ask(`${this.whoChanged(c.path) || "Another program"} changed ${c.name} after you started editing. Saving replaces those changes with yours.`,
+        { title: "Save over the newer version?", kind: "warning", okLabel: "Save Anyway", cancelLabel: "Cancel" }))) return false;
+    }
+    if (this.cur !== c || this.view !== view) return false;
+    const doc = view.state.doc;
+    await writeOwn(c.path, new TextEncoder().encode(doc.toString()));
+    if (c.comparing) await this.endCompare(doc.toString());
+    c.disk = doc;
+    c.conflict = false;
+    this.body.querySelector(".conflict-bar")?.remove();
+    this.updateDirty();
+    return true;
+  }
+
+  /** The file changed on disk while you have unsaved edits: offer the three ways out. */
+  private conflictBar() {
+    const c = this.cur;
+    if (!c || !this.view || c.comparing) return;
+    this.body.querySelector(".conflict-bar")?.remove();
+    const who = this.whoChanged(c.path);
+    const bar = document.createElement("div");
+    bar.className = "conflict-bar";
+    const text = document.createElement("span");
+    text.textContent = `${who || "Another program"} changed this file while you were editing it. Your edits are not saved yet.`;
+    const btn = (label: string, title: string, run: () => void, primary = false) => {
+      const b = document.createElement("button");
+      b.textContent = label; b.title = title; b.onclick = run;
+      if (primary) b.className = "primary";
+      return b;
+    };
+    bar.append(text,
+      btn("Reload", "Throw away your edits and show the new version", () => this.discard(c.path)),
+      btn("Compare", "See both versions and choose per change", () => void this.compare(), true),
+      btn("Keep Mine", "Keep editing your version; ⌘S then replaces the one on disk", () => { c.conflict = false; bar.remove(); }));
+    this.body.prepend(bar);
+  }
+
+  private async compare() {
+    const c = this.cur;
+    if (!c || !this.view) return;
+    const data = await invoke<FileContent>("read_text", { path: c.path }).catch(() => null);
+    if (this.cur !== c || !this.view) return;
+    if (!data || data.kind !== "text" || data.truncated) return message("The new version could not be read for comparing. Use Reload or Keep Mine.", { title: "Compare", kind: "error" });
+    const x = await import("./editorx");
+    const who = this.whoChanged(c.path);
+    c.comparing = true;
+    this.view.dispatch({ effects: [this.cmp.reconfigure(x.compareView(data.content, who ? `${who}'s` : "Theirs")), this.marks.reconfigure([])] });
+    this.body.querySelector(".conflict-bar")?.remove();
+    const bar = document.createElement("div");
+    bar.className = "conflict-bar";
+    const text = document.createElement("span");
+    text.textContent = `Red is ${who ? `${who}'s version` : "the version on disk"}, green is yours. Choose for each change, then ⌘S saves the result.`;
+    const done = document.createElement("button");
+    done.textContent = "Done";
+    done.title = "Stop comparing and keep the text as it is now";
+    done.onclick = () => this.endCompare(data.content);
+    const theirs = document.createElement("button");
+    theirs.textContent = who ? `Use All of ${who}'s` : "Use the Version on Disk";
+    theirs.onclick = () => this.discard(c.path);
+    bar.append(text, theirs, done);
+    this.body.prepend(bar);
+  }
+
+  /** Leave the comparison: what is on disk becomes the base, your text stays as edited. */
+  private async endCompare(disk: string) {
+    const c = this.cur;
+    if (!c || !this.view) return;
+    const x = await import("./editorx");
+    c.comparing = false;
+    c.conflict = false;
+    c.disk = Text.of(disk.split(/\r\n?|\n/));
+    this.view.dispatch({ effects: [this.cmp.reconfigure([]), this.marks.reconfigure(x.changeMarks())] });
+    this.body.querySelector(".conflict-bar")?.remove();
+    this.updateDirty();
+  }
+
+  /** The selected lines of the file on screen, for handing to an agent. */
+  selection(): { path: string; from: number; to: number; text: string } | null {
+    if (!this.view || !this.viewIsFile || !this.path?.startsWith("/")) return null;
+    const st = this.view.state;
+    const r = st.selection.main;
+    // A selection ending at the start of a line does not include that line.
+    const end = r.to > r.from && st.doc.lineAt(r.to).from === r.to ? r.to - 1 : r.to;
+    return { path: this.path, from: st.doc.lineAt(r.from).number, to: st.doc.lineAt(end).number, text: r.empty ? "" : st.sliceDoc(r.from, r.to) };
   }
 
   private async code(text: string, name: string, my: number, line = 0, editable = false) {
     const desc = LanguageDescription.matchFilename(languages, name);
     const lang = desc ? await desc.load().catch(() => null) : null;
+    const path = this.path ?? "";
+    const own = editable && this.viewIsFile && path.startsWith("/");
+    const [x, fb] = own ? await Promise.all([import("./editorx"), import("./formatbar")]) : [null, null];
+    const kind = MD.test(name) ? "md" : /\.txt$/i.test(name) ? "txt" : "code";
     if (my !== this.token) return;
-    this.view = new EditorView({
-      parent: this.body,
-      state: EditorState.create({
-        doc: text,
-        extensions: [
-          lineNumbers(), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
-          search({ top: true }), keymap.of(searchKeymap),
-          EditorView.lineWrapping, PANEL_THEME, syntaxHighlighting(highlight),
-          ...(lang ? [lang] : []),
-          ...(editable ? [
-            history(), indentOnInput(), bracketMatching(), closeBrackets(),
-            keymap.of([
-              { key: "Mod-s", preventDefault: true, run: () => { void this.saveCode(); return true; } },
-              ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
-            ]),
-            EditorView.updateListener.of((u) => {
-              if (!u.docChanged || this.editedPath === this.path) return;
-              this.editedPath = this.path;
-              this.nameEl.textContent = "● " + name;
-              this.nameEl.classList.add("edited");
-              this.nameEl.title = "Edited. ⌘S saves.";
-            }),
-          ] : [EditorState.readOnly.of(true)]),
-        ],
-      }),
+    const draft = own ? this.drafts.get(path) : undefined;
+    if (draft) this.drafts.delete(path);
+    const state = draft?.state ?? EditorState.create({
+      doc: text,
+      extensions: [
+        // The format bar goes first so its ⌘B / ⌘I win over the default keys.
+        ...(fb ? [fb.formatBar({ kind, agent: () => this.agentName(), ask: () => this.onSendSelection(), toMarkdown: (cmd) => void this.toMarkdown(cmd) })] : []),
+        lineNumbers(), this.marks.of(x ? x.changeMarks() : []), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
+        search({ top: true }), keymap.of([{ key: "Ctrl-g", preventDefault: true, run: gotoLine }, ...searchKeymap]),
+        EditorState.allowMultipleSelections.of(true),
+        // ⌥-click adds another cursor; ⌘D adds the next match of the selection.
+        EditorView.clickAddsSelectionRange.of((e) => e.altKey),
+        EditorView.lineWrapping, PANEL_THEME, syntaxHighlighting(highlight),
+        ...(lang ? [lang] : []),
+        keymap.of([{ key: "Mod-l", preventDefault: true, run: () => { this.onSendSelection(); return true; } }]),
+        ...(editable ? [
+          history(), indentOnInput(), bracketMatching(), closeBrackets(), this.cmp.of([]),
+          keymap.of([
+            { key: "Mod-s", preventDefault: true, run: () => { void this.saveCode(); return true; } },
+            ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
+          ]),
+          EditorView.updateListener.of((u) => { if (u.docChanged) this.updateDirty(); }),
+        ] : [EditorState.readOnly.of(true)]),
+      ],
     });
+    this.view = new EditorView({ parent: this.body, state });
+    if (own) {
+      this.cur = { path, name, disk: draft?.disk ?? state.doc, conflict: draft?.conflict ?? false, dirty: false, comparing: false };
+      this.updateDirty();
+      if (draft?.conflict) this.conflictBar();
+      else if (draft) void this.checkStamp();
+      // The committed text, for the changed-line strip. Outside git there is no strip.
+      void invoke<string | null>("git_head_text", { path }).then((head) => {
+        if (this.cur?.path === path && this.view && x) this.view.dispatch({ effects: x.headEffect(head) });
+      }).catch(() => {});
+    }
     if (line > 0 && line <= this.view.state.doc.lines) {
       const l = this.view.state.doc.line(line);
       this.view.dispatch({ selection: { anchor: l.from, head: l.to }, effects: EditorView.scrollIntoView(l.from, { y: "center" }) });

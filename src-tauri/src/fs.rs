@@ -118,6 +118,26 @@ pub fn file_stamp(path: String) -> String {
     }
 }
 
+/// Give a plain text file a new extension in the same folder (notes.txt → notes.md), for
+/// turning it into Markdown. Only regular files, never over an existing file, never elsewhere.
+#[tauri::command]
+pub fn change_extension(path: String, ext: String) -> Result<String, String> {
+    if !matches!(ext.as_str(), "md") {
+        return Err("Fawn only turns text files into Markdown.".into());
+    }
+    let from = Path::new(&path);
+    let meta = std::fs::symlink_metadata(from).map_err(|e| e.to_string())?;
+    if !meta.file_type().is_file() {
+        return Err("Only a regular file can be turned into Markdown.".into());
+    }
+    let to = from.with_extension(&ext);
+    if to.exists() {
+        return Err(format!("{} already exists. Rename one of them first.", to.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    std::fs::rename(from, &to).map_err(|e| e.to_string())?;
+    Ok(to.to_string_lossy().into_owned())
+}
+
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Raw file bytes for the spreadsheet and document editors.

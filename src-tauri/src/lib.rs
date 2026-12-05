@@ -14,6 +14,7 @@ mod pty;
 mod quicklook;
 mod remote;
 mod search;
+mod replace;
 mod secrets;
 mod servers;
 mod venv;
@@ -126,6 +127,7 @@ pub fn run() {
             fs::open_url,
             fs::paths_exist,
             fs::file_stamp,
+            fs::change_extension,
             fs::read_bytes,
             fs::write_bytes,
             fs::read_note,
@@ -181,6 +183,9 @@ pub fn run() {
             sessions::valid_session_id,
             git::git_status,
             git::git_diff,
+            git::git_head_text,
+            replace::find_in_files,
+            replace::replace_in_files,
             git::git_changes,
             git::git_stage,
             git::git_discard,

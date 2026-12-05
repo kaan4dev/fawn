@@ -1156,6 +1156,7 @@ dependencies = [
  "postgres",
  "postgres-native-tls",
  "qrcodegen",
+ "regex",
  "security-framework",
  "serde",
  "serde_json",

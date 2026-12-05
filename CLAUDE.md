@@ -27,7 +27,7 @@ Fawn should stay small and use little memory.
 ## 4. Interface
 
 - All UI text is English, sentence case, plain verbs. Errors say what happened and what to do.
-- Visual language: macOS native, graphite neutrals, one signal colour (`--signal`, amber) that only means "an agent finished and needs you". No emoji, no all-caps labels, no decorative colour.
+- Visual language: macOS native, graphite neutrals, two status colours and nothing else decorative: `--signal` (amber) only means "an agent is waiting for you" (a question or a permission prompt), `--done` (quiet green) only means "an agent finished and you have not looked yet". No emoji, no all-caps labels.
 
 ## 5. Security
 

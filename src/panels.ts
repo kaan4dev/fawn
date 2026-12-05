@@ -19,6 +19,8 @@ interface Deps {
   open: (target: string, line?: number) => void;
   servers: () => { port: number; command: string; pid: number }[];
   ago: (ms: number) => string;
+  /** The file has edits in Fawn's editor that are not saved yet. */
+  isDirty: (path: string) => boolean;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
@@ -331,6 +333,113 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
+  // ------------------------------------------------------------------ find and replace in files (⌘⇧H)
+
+  interface FileHits { path: string; count: number; lines: { line: number; before: string; after: string }[] }
+  function replaceInFiles(ws: Workspace = tabs.activeWs) {
+    d.showCustom(`replace:${ws.root}`, "Replace in files", `Find and replace in every text file of ${ws.name}`, (host, alive) => {
+      host.classList.add("replace");
+      const form = el("div", "rform");
+      const find = el("input");
+      find.placeholder = "Find";
+      find.setAttribute("aria-label", "Find");
+      const repl = el("input");
+      repl.placeholder = "Replace with";
+      repl.setAttribute("aria-label", "Replace with");
+      const opt = (label: string, title: string) => {
+        const b = el("button", "ropt", label);
+        b.title = title;
+        b.setAttribute("aria-pressed", "false");
+        b.onclick = () => { b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); schedule(); };
+        return b;
+      };
+      const caseBtn = opt("Aa", "Match case");
+      const wordBtn = opt("ab", "Whole words only");
+      const reBtn = opt(".*", "Regular expression; $1 in the replacement inserts a group");
+      const go = button("Replace", () => void replaceAll(), "primary");
+      go.disabled = true;
+      form.append(find, el("span", "ropts"), repl, go);
+      form.children[1].append(caseBtn, wordBtn, reBtn);
+      const status = el("p", "rstatus", `Searches the text files of ${ws.name}, skipping what git ignores.`);
+      const body = el("div", "rbody");
+      host.append(form, status, body);
+      requestAnimationFrame(() => find.focus());
+
+      const on = (b: HTMLElement) => b.getAttribute("aria-pressed") === "true";
+      const query = () => ({ query: find.value, regex: on(reBtn), case: on(caseBtn), word: on(wordBtn) });
+      let hits: FileHits[] = [];
+      const skip = new Set<string>();
+      let seq = 0;
+      let timer = 0;
+      const schedule = () => { clearTimeout(timer); timer = window.setTimeout(() => void search(), 250); };
+      find.oninput = schedule;
+      repl.oninput = schedule;
+      find.onkeydown = repl.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void replaceAll(); };
+
+      const picked = () => hits.filter((h) => !skip.has(h.path) && !d.isDirty(h.path));
+      const updateGo = () => {
+        const p = picked();
+        const n = p.reduce((a, h) => a + h.count, 0);
+        go.disabled = !p.length;
+        go.textContent = p.length ? `Replace ${n} in ${p.length} file${p.length === 1 ? "" : "s"}` : "Replace";
+      };
+
+      const search = async () => {
+        const my = ++seq;
+        if (!find.value) { hits = []; body.replaceChildren(); status.textContent = `Searches the text files of ${ws.name}, skipping what git ignores.`; updateGo(); return; }
+        try { hits = await invoke<FileHits[]>("find_in_files", { root: ws.root, find: query(), with: repl.value }); }
+        catch (e) { if (my === seq) { hits = []; body.replaceChildren(); status.textContent = String(e); updateGo(); } return; }
+        if (my !== seq || !alive()) return;
+        const total = hits.reduce((a, h) => a + h.count, 0);
+        status.textContent = !hits.length ? "No matches." : `${total} match${total === 1 ? "" : "es"} in ${hits.length} file${hits.length === 1 ? "" : "s"}${hits.length >= 500 ? " (the first 500 files)" : ""}. Untick a file to leave it as it is.`;
+        draw();
+      };
+
+      const draw = () => {
+        body.replaceChildren();
+        for (const h of hits) {
+          const sec = el("section", "rfile");
+          const head = el("label", "rhead");
+          const box = el("input");
+          box.type = "checkbox";
+          const dirty = d.isDirty(h.path);
+          box.checked = !skip.has(h.path) && !dirty;
+          box.disabled = dirty;
+          box.onchange = () => { if (box.checked) skip.delete(h.path); else skip.add(h.path); sec.classList.toggle("off", !box.checked); updateGo(); };
+          const rel = h.path.startsWith(ws.root + "/") ? h.path.slice(ws.root.length + 1) : tilde(h.path);
+          head.append(box, el("span", "rpath", rel), el("span", "rcount", dirty ? "unsaved in Fawn: save it first" : String(h.count)));
+          sec.classList.toggle("off", !box.checked);
+          sec.appendChild(head);
+          for (const l of h.lines) {
+            const row = el("button", "rline");
+            row.title = `Open line ${l.line}`;
+            row.onclick = () => d.open(h.path, l.line);
+            // Before and after once there is a replacement; just the line while only finding.
+            row.append(el("span", "rnum", String(l.line)), el("span", repl.value ? "rbefore" : "rplain", l.before));
+            if (repl.value) row.append(el("span", "rafter", l.after));
+            sec.appendChild(row);
+          }
+          if (h.count > h.lines.length) sec.appendChild(el("p", "odim", `${h.count - h.lines.length} more in this file`));
+          body.appendChild(sec);
+        }
+        updateGo();
+      };
+
+      const replaceAll = async () => {
+        const files = picked();
+        if (!files.length) return;
+        const n = files.reduce((a, h) => a + h.count, 0);
+        if (!(await ask(`Replace ${n} match${n === 1 ? "" : "es"} of “${find.value}” with “${repl.value}” in ${files.length} file${files.length === 1 ? "" : "s"}? There is no undo, but git shows every change in Review Changes.`,
+          { title: "Replace in files", kind: "warning", okLabel: "Replace", cancelLabel: "Cancel" }))) return;
+        try {
+          const [changed, count] = await invoke<[number, number]>("replace_in_files", { root: ws.root, find: query(), with: repl.value, files: files.map((h) => h.path) });
+          status.textContent = `Replaced ${count} in ${changed} file${changed === 1 ? "" : "s"}.`;
+          hits = []; skip.clear(); body.replaceChildren(); updateGo();
+        } catch (e) { status.textContent = String(e); }
+      };
+    });
+  }
+
   // ------------------------------------------------------------------ task queue (⌘⇧L)
 
   /** "Added 14:05", "Added 2 Dec 14:05, finished 16:40 after 2 h 35 min". */
@@ -625,5 +734,5 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
-  return { overview, review, prompts, editPrompts, searchEverywhere, queue, newProject, refresh, data, todos, procs };
+  return { overview, review, prompts, editPrompts, searchEverywhere, replaceInFiles, queue, newProject, refresh, data, todos, procs };
 }

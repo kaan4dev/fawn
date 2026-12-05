@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Editing files in the preview:
+- Unsaved edits stay with their tab when you switch to another file (● on the tab). Closing the tab or quitting asks Save, Don't Save or Cancel.
+- When Claude or Codex changes a file you are editing, a bar says so: Reload, Compare (both versions in one view, choose per change) or Keep Mine. Saving never silently overwrites their change.
+- A thin strip next to the line numbers marks lines changed since the last commit: green new, blue changed, red removed.
+- Select text and a bar appears above it: bold, italic, strikethrough, code, link, headings, lists and quotes for Markdown (also in the rendered view), and Ask Claude / Copy for any file. A .txt file offers to become Markdown first, since plain text cannot keep formatting.
+- ⌘L types the file, the line numbers and the selection into the project's agent; you add the question.
+- ⌥-click adds a cursor, ⌘D adds the next match, ⌃G goes to a line.
+- Find and replace across the project's files (⌘⇧H), with a preview of every changed line and a box per file.
+
+Preview tabs: drag to reorder, right-click for Close Others, Copy Path and Reveal in Finder, ⌥⌘← / ⌥⌘→ to step through them, ⌘W in the preview closes its tab instead of the terminal. When more than 12 are open, the one unused longest closes, never one with unsaved edits.
+
+Agent status on project and terminal tabs: amber when it asks you something or waits for a permission, green when it finished and you have not looked, grey while it works. Questions are recognised in Turkish and English, with or without a question mark, including options listed after the question and permission menus on screen. Hover a tab to read the question.
+
+The title bar is quieter: Keep Awake and New File are icons (Keep Awake shows the time left while on), and the repository button moved to ⌘K (type "GitHub").
+
 ## 0.12.3
 
 - ⌘-click opens file names Claude prints as links (blue). They point to plain paths like `datahub-ops/notes.txt`, which Fawn ignored before.

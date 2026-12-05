@@ -9,7 +9,7 @@ import { smartJoin, Row } from "./copy";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { findPaths } from "./pathlib";
-import { questionOf } from "./reply";
+import { questionOf, screenAsk } from "./reply";
 
 export type Kind = "shell" | "claude" | "codex";
 
@@ -93,6 +93,10 @@ export interface Tab {
   burstWall: number;
   /** Files the agent's last run changed. */
   lastRun: { at: number; files: string[] } | null;
+  /** What the agent is waiting for you to answer ("" when nothing): its question, or a permission prompt. */
+  asking: string;
+  /** Where `asking` came from: a menu on its screen (gone when the menu goes) or its last reply (gone when you answer). */
+  askFrom: "" | "screen" | "reply";
   /** Prompts sent one after another, each when the agent finishes the previous one. */
   queue: Queue | null;
   previewPath: string | null;
@@ -293,7 +297,8 @@ export class Tabs {
   /** Fired when the active tab changes, so the explorer/preview can swap state. */
   onSwitch: (t: Tab) => void = () => {};
   /** An agent produced output for a while and then went quiet: it is done or waiting. */
-  onFinished: (t: Tab, files: string[], queueDone: boolean) => void = () => {};
+  /** An agent finished a run. `reply` is its final message when its transcript could be read. */
+  onFinished: (t: Tab, files: string[], reply: string) => void = () => {};
 
   constructor(private host: HTMLElement) {
     onSettings(() => this.applySettings());
@@ -476,7 +481,7 @@ export class Tabs {
     const tab: Tab = {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
-      launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, queue: null,
+      launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null,
       previewPath: null, name: null,
     };
 
@@ -500,7 +505,7 @@ export class Tabs {
       onData: chan,
     });
 
-    term.onData((d) => invoke("pty_write", { id: tab.ptyId, data: d }));
+    term.onData((d) => { this.answered(tab); invoke("pty_write", { id: tab.ptyId, data: d }); });
     term.onResize(({ cols, rows }) => invoke("pty_resize", { id: tab.ptyId, cols, rows }));
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
@@ -702,9 +707,50 @@ export class Tabs {
     const since = t.burstWall - 1500;
     const files = since > 0 ? await invoke<string[]>("files_changed_since", { root: t.ws.root, since }).catch(() => []) : [];
     t.lastRun = { at: Date.now(), files };
-    if (!t.queue?.running) this.onFinished(t, files, false);
+    // A permission or choice menu is on screen: the poll already said so.
+    if (t.askFrom === "screen" || t.queue?.running) return this.onChange();
+    // Claude and Codex: read the final message. Ending on a question means it waits for you.
+    const kind = this.effectiveKind(t);
+    let reply = "";
+    if (kind !== "shell" && await invoke<string>("agent_idle", { kind, cwd: t.cwd }).catch(() => "") === "idle") {
+      reply = await invoke<string>("agent_reply", { kind, cwd: t.cwd, prompt: "", since: 0 }).catch(() => "");
+      const q = questionOf(reply);
+      if (q) { t.asking = q; t.askFrom = "reply"; }
+    }
+    this.onFinished(t, files, reply);
     this.onChange();
   }
+
+  /** You typed into the tab (or a prompt was sent): whatever it asked is being answered. */
+  answered(t: Tab) {
+    if (t.askFrom !== "reply") return;
+    t.asking = ""; t.askFrom = "";
+    this.onChange();
+  }
+
+  /** The bottom rows of a tab's screen, as text. */
+  private screenRows(t: Tab, n = 30): string[] {
+    const b = t.term.buffer.active;
+    const end = b.baseY + t.term.rows;
+    const out: string[] = [];
+    for (let y = Math.max(0, end - n); y < end; y++) out.push(b.getLine(y)?.translateToString(true) ?? "");
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    return out;
+  }
+  /** Look for a permission or choice menu on each agent's screen. */
+  private scanMenus() {
+    for (const t of this.tabs) {
+      if (this.effectiveKind(t) === "shell") { if (t.askFrom === "screen") { t.asking = ""; t.askFrom = ""; } continue; }
+      const q = screenAsk(this.screenRows(t));
+      if (q && (t.askFrom !== "screen" || t.asking !== q)) {
+        const fresh = t.askFrom !== "screen";
+        t.asking = q; t.askFrom = "screen";
+        if (fresh) this.onAsking(t, q);
+      } else if (!q && t.askFrom === "screen") { t.asking = ""; t.askFrom = ""; }
+    }
+  }
+  /** An agent put a permission or choice menu on its screen. */
+  onAsking: (t: Tab, question: string) => void = () => {};
   onLink: (url: string, external: boolean) => void = () => {};
   onSearchResults: (t: Tab, index: number, count: number) => void = () => {};
   onFileLink: (path: string, line: number) => void = () => {};
@@ -812,6 +858,7 @@ export class Tabs {
 
   /** Type a prompt into an agent as a paste, then press Enter. */
   sendPrompt(t: Tab, text: string) {
+    this.answered(t);
     invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + plainText(text) + "\x1b[201~" });
     setTimeout(() => invoke("pty_write", { id: t.ptyId, data: "\r" }), 120);
   }
@@ -1008,13 +1055,12 @@ export class Tabs {
   }
 
   /** State of one agent inside a project, for the marks next to its name. */
-  agentState(ws: Workspace, kind: Kind): { has: boolean; active: boolean; status: "busy" | "ready" | "" } {
+  agentState(ws: Workspace, kind: Kind): { has: boolean; active: boolean; status: Status } {
     const list = this.wsTabs(ws).filter((t) => this.effectiveKind(t) === kind);
-    const st = list.map((t) => this.status(t));
     return {
       has: list.length > 0,
       active: !!this.active && list.includes(this.active),
-      status: st.includes("busy") ? "busy" : st.includes("ready") ? "ready" : "",
+      status: strongest(list.map((t) => this.status(t))),
     };
   }
 
@@ -1043,17 +1089,27 @@ export class Tabs {
     return basename(t.cwd);
   }
 
-  status(t: Tab): "busy" | "ready" | "" {
+  /**
+   * asking: waiting for your answer or OK (until you answer, even after you looked).
+   * busy: working. done: finished with output you have not looked at yet.
+   */
+  status(t: Tab): Status {
+    if (t === this.active) return "";
+    if (t.asking) return "asking";
     const quiet = performance.now() - t.lastOutput > 1500;
-    if (!quiet && t !== this.active && this.effectiveKind(t) !== "shell") return "busy";
-    if (t.unseen && quiet && t !== this.active) return "ready";
+    if (!quiet && this.effectiveKind(t) !== "shell") return "busy";
+    if (t.unseen && quiet) return "done";
     return "";
   }
 
-  /** Strongest status among a project's tabs, for the project list. */
-  wsStatus(ws: Workspace): "busy" | "ready" | "" {
-    const s = this.wsTabs(ws).map((t) => this.status(t));
-    return s.includes("busy") ? "busy" : s.includes("ready") ? "ready" : "";
+  /** Strongest status among a project's tabs, for the project list: asking, then done, then busy. */
+  wsStatus(ws: Workspace): Status {
+    return strongest(this.wsTabs(ws).map((t) => this.status(t)));
+  }
+  /** The tab behind a project's status, for its tooltip. */
+  wsStatusTab(ws: Workspace): Tab | undefined {
+    const st = this.wsStatus(ws);
+    return st ? this.wsTabs(ws).find((t) => this.status(t) === st) : undefined;
   }
 
   private async poll() {
@@ -1080,6 +1136,7 @@ export class Tabs {
       }
     }
     for (const t of this.tabs) if (t.queue?.running) void this.stepQueue(t);
+    this.scanMenus(); // cheap: the last rows of each agent's screen
     if (changed) this.save();
     this.onChange(); // also refreshes busy/ready dots
   }
@@ -1132,11 +1189,16 @@ export function macEditKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "altKey" |
 }
 
 /** Shortcuts the app owns; xterm must not swallow them. */
+export type Status = "asking" | "busy" | "done" | "";
+const RANK: Record<Status, number> = { asking: 3, done: 2, busy: 1, "": 0 };
+export const strongest = (list: Status[]): Status => list.reduce<Status>((a, b) => (RANK[b] > RANK[a] ? b : a), "");
+
 export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
-  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l", "e"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue, to-dos
+  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l", "e", "h"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue, to-dos, replace
   if (e.metaKey && e.key === ";") return true; // prompt library
+  if (e.metaKey && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return true; // preview tabs
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");
   if (e.ctrlKey && e.key === "Tab") return true;

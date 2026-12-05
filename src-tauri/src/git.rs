@@ -124,6 +124,30 @@ pub async fn git_diff(path: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The file as it was in the last commit, for the changed-line marks next to the editor.
+/// `Some("")` for a file git does not track yet (every line is new), `None` outside a repository.
+#[tauri::command]
+pub async fn git_head_text(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = Path::new(&path);
+        let dir = p.parent()?.to_string_lossy().into_owned();
+        let name = p.file_name()?.to_string_lossy().into_owned();
+        git(&dir, &["rev-parse", "--show-toplevel"])?;
+        if git(&dir, &["ls-files", "--error-unmatch", "--", &name]).is_none() {
+            return Some(String::new());
+        }
+        // cat-file prints the stored blob as is: no textconv, no filters, no external programs.
+        let out = cmd(&dir).args(["cat-file", "blob", &format!("HEAD:./{name}")]).output().ok()?;
+        if !out.status.success() || out.stdout.len() > 2 * 1024 * 1024 || out.stdout.contains(&0) {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// git@github.com:owner/repo.git or https://github.com/owner/repo.git -> https://github.com/owner/repo
 fn web_url(remote: &str) -> Option<String> {
     let (host, path) = if let Some(rest) = remote.strip_prefix("git@") {

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
-import { questionOf, gist } from "./reply";
+import { gist } from "./reply";
 import { openExternal } from "./util";
 import { plainText } from "./tabs";
 import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename, newTasks } from "./tabs";
@@ -35,6 +35,20 @@ const loadPreview = () => (previewLoading ??= import("./preview").then((m) => {
   previewMod = new m.Preview($("preview-body"), $("preview-name"), $("pv-mode"), ["pv-insert", "pv-reveal", "pv-open"].map((id) => $(id)));
   previewMod.onCreated = (p) => { void tree.reload(true); previewOpen(p); };
   previewMod.onTypePath = (p) => tabs.insert(quotePath(p) + " ");
+  previewMod.onDirty = () => { pvSig = ""; renderPvTabs(); };
+  previewMod.whoChanged = whoChanged;
+  previewMod.onSendSelection = () => sendSelection();
+  previewMod.agentName = () => { const t = agentFor(tabs.activeWs); return t ? AGENT[tabs.effectiveKind(t) as "claude" | "codex"] : ""; };
+  previewMod.onRenamed = (from, to) => {
+    for (const w of tabs.workspaces) w.open = w.open.map((k) => (k === from ? to : k));
+    for (const t of tabs.tabs) if (t.previewPath === from) t.previewPath = to;
+    pvUsed.set(to, Date.now());
+    tabs.save();
+    pvSig = "";
+    renderPvTabs();
+    void tree.reload(true);
+    tree.select(to);
+  };
   return previewMod;
 }));
 const preview = {
@@ -42,6 +56,8 @@ const preview = {
   get isChanged() { return previewMod?.isChanged ?? false; },
   clear() { previewMod?.clear(); },
   confirmLeave: () => previewMod ? previewMod.confirmLeave() : Promise.resolve(true),
+  isDirty: (path: string) => previewMod?.isDirty(path) ?? false,
+  dirtyPaths: () => previewMod?.dirtyPaths() ?? [],
   show: (...a: Parameters<Preview["show"]>) => void loadPreview().then((p) => p.show(...a)),
   showUrl: (url: string) => void loadPreview().then((p) => p.showUrl(url)),
   showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
@@ -65,6 +81,7 @@ const panels = createPanels({
   open: (target, line) => previewOpen(target, line ?? 0),
   servers: () => lastServers,
   ago: (ms) => ago(ms),
+  isDirty: (path) => preview.isDirty(path),
 });
 const wsByRoot = (root: string) => tabs.workspaces.find((w) => w.root === root) ?? tabs.activeWs;
 
@@ -75,6 +92,17 @@ let lastProjSig = "";
 let lastTermSig = "";
 
 function signal(s: string) { return s ? `<span class="sig ${s}"></span>` : ""; }
+const isPermission = (q: string) => /\b(do you want to|would you like to (run|make|create|proceed)|allow|proceed|approve)\b/i.test(q);
+/** One line for a tooltip: what a terminal is doing or waiting for. */
+function statusLine(t: Tab | undefined): string {
+  if (!t) return "";
+  const st = tabs.status(t);
+  const who = tabs.title(t);
+  if (st === "asking") return t.askFrom === "screen" && isPermission(t.asking) ? `${who} needs your OK: ${t.asking}` : `${who} is asking: ${t.asking}`;
+  if (st === "busy") return `${who} is working`;
+  if (st === "done") return `${who} finished; you have not looked yet`;
+  return "";
+}
 const KIND_ICON = { shell: "terminal", claude: "claude", codex: "codex" } as const;
 
 function render() {
@@ -85,7 +113,7 @@ function render() {
 
 // ---------- top: projects ----------
 function renderProjects() {
-  const sig = tabs.workspaces.map((w) => [w.id, w.name, w === tabs.activeWs, tabs.wsStatus(w)].join(":")).join("|");
+  const sig = tabs.workspaces.map((w) => [w.id, w.name, w === tabs.activeWs, tabs.wsStatus(w), tabs.wsStatusTab(w)?.asking ?? ""].join(":")).join("|");
   if (sig === lastProjSig) return;
   lastProjSig = sig;
   $("tabstrip").replaceChildren(...tabs.workspaces.map((w, i) => projectTab(w, i)));
@@ -97,7 +125,8 @@ function projectTab(w: Workspace, i: number): HTMLElement {
   el.className = "tab" + (current ? " active" : "");
   el.setAttribute("role", "tab");
   el.setAttribute("aria-selected", String(current));
-  el.title = pretty(w.root) + (i < 9 ? `\n⌘${i + 1}` : "") + "\nDouble-click to rename, right-click for more";
+  const now = current ? "" : statusLine(tabs.wsStatusTab(w));
+  el.title = (now ? now + "\n\n" : "") + pretty(w.root) + (i < 9 ? `\n⌘${i + 1}` : "") + "\nDouble-click to rename, right-click for more";
   el.innerHTML = `${signal(current ? "" : tabs.wsStatus(w))}<span class="tname"></span><button class="x" title="Close project">${icon("close", 12)}</button>`;
   const name = el.querySelector<HTMLElement>(".tname")!;
   name.textContent = w.name;
@@ -137,7 +166,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
 function renderTerminals() {
   const ws = tabs.activeWs;
   const list = tabs.wsTabs(ws);
-  const sig = [ws.id, ws.name, ws.root, ...list.map((t) => [t.key, tabs.title(t), tabs.effectiveKind(t), t.cwd, tabs.status(t), t === tabs.active, t.queue ? `${t.queue.done}/${t.queue.items.length}/${t.queue.running}` : ""].join(":"))].join("|");
+  const sig = [ws.id, ws.name, ws.root, ...list.map((t) => [t.key, tabs.title(t), tabs.effectiveKind(t), t.cwd, tabs.status(t), t.asking, t === tabs.active, t.queue ? `${t.queue.done}/${t.queue.items.length}/${t.queue.running}` : ""].join(":"))].join("|");
   if (sig === lastTermSig) return;
   lastTermSig = sig;
 
@@ -156,7 +185,8 @@ function termRow(t: Tab, i: number): HTMLElement {
   const li = document.createElement("li");
   const kind = tabs.effectiveKind(t);
   li.className = "term-row " + kind + (t === tabs.active ? " active" : "");
-  li.title = pretty(t.cwd) + (i < 9 ? `\n⌃${i + 1}` : "") + "\nDouble-click to rename, right-click for more";
+  const now = statusLine(t);
+  li.title = (now ? now + "\n\n" : "") + pretty(t.cwd) + (i < 9 ? `\n⌃${i + 1}` : "") + "\nDouble-click to rename, right-click for more";
   li.innerHTML = `${icon(KIND_ICON[kind], 14)}<span class="tname"></span>${signal(tabs.status(t))}
     <span class="tkey"></span><button class="x" title="Close terminal (⌘W)">${icon("close", 12)}</button>
     <span class="tpath"><bdi></bdi></span>`;
@@ -326,6 +356,7 @@ async function showPreview(path: string | null) {
   else if (path === "todos:") panels.todos();
   else if (path === "procs:") panels.procs();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
+  else if (path.startsWith("replace:")) panels.replaceInFiles(wsByRoot(path.slice(8)));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => {
     tabs.activeWs.open = tabs.activeWs.open.filter((k) => k !== "scratch:");
@@ -338,7 +369,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:|procs:)/.test(target)) {
+  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:|procs:|replace:)/.test(target)) {
     app.classList.remove("no-preview");
     rememberOpen(target);
     tree.select(target);
@@ -346,6 +377,41 @@ function previewOpen(target: string, line = 0) {
     requestAnimationFrame(() => tabs.active?.fit.fit());
   } else showPreview(target);
   tabs.save();
+}
+/** Who most likely just changed a file: the agent in that project that talked last (within 2 minutes). */
+function whoChanged(path: string): string {
+  const now = performance.now();
+  const near = tabs.tabs
+    .filter((t) => tabs.effectiveKind(t) !== "shell" && path.startsWith(t.ws.root + "/") && now - t.lastOutput < 120_000)
+    .sort((a, b) => b.lastOutput - a.lastOutput)[0];
+  return near ? AGENT[tabs.effectiveKind(near) as "claude" | "codex"] : "";
+}
+/** The agent a selection goes to: the current terminal when it runs one, else the project's last used. */
+function agentFor(ws: Workspace): Tab | undefined {
+  const isAgent = (t: Tab) => tabs.effectiveKind(t) !== "shell";
+  return tabs.active && tabs.active.ws === ws && isAgent(tabs.active) ? tabs.active : ws.mru.find(isAgent);
+}
+/**
+ * ⌘L in the editor: type "src/x.py:12-20" and the selected code into the project's agent, without
+ * pressing Enter, so you add your question and send it yourself.
+ */
+function sendSelection() {
+  const sel = previewMod?.selection();
+  if (!sel) return;
+  const ws = tabs.activeWs;
+  const t = agentFor(ws);
+  if (!t) {
+    void message("Start Claude or Codex in this project first (⌘J), then press ⌘L again.", { title: "No agent to send the selection to" });
+    return;
+  }
+  const base = sel.path.startsWith(t.cwd + "/") ? t.cwd : ws.root;
+  const rel = sel.path.startsWith(base + "/") ? sel.path.slice(base.length + 1) : sel.path;
+  const ref = `${rel}:${sel.from}${sel.to > sel.from ? `-${sel.to}` : ""}`;
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(sel.path)?.[1] ?? "";
+  const text = sel.text ? `${ref}\n\`\`\`${ext}\n${sel.text.replace(/\n$/, "")}\n\`\`\`\n` : `${ref} `;
+  // A paste, so new lines never send it; control characters are dropped so the paste cannot end early.
+  invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + plainText(text) + "\x1b[201~" });
+  tabs.activate(t);
 }
 const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(u);
 tabs.onLink = (url, external) => (isLocal(url) && !external ? previewOpen(url) : openUrl(url));
@@ -364,56 +430,127 @@ function pvLabel(k: string): string {
   if (k.startsWith("overview:")) return "Overview";
   if (k.startsWith("git:")) return "Changes";
   if (k.startsWith("data:")) return "Data";
+  if (k.startsWith("replace:")) return "Replace";
   if (k === "prompts:") return "Prompts";
   if (k === "new-project:") return "New project";
   if (/^https?:/.test(k)) { try { return new URL(k).host; } catch { return k; } }
   return k.split("/").pop() || k;
 }
+/** When each preview tab was last looked at, so a full strip lets go of the one unused longest. */
+const pvUsed = new Map<string, number>();
+const PV_MAX = 12;
 function rememberOpen(key: string) {
   const ws = tabs.activeWs;
   if (!ws) return;
+  pvUsed.set(key, Date.now());
   if (!ws.open.includes(key)) {
     ws.open.push(key);
-    if (ws.open.length > 12) ws.open.splice(ws.open.findIndex((k) => k !== key), 1);
+    if (ws.open.length > PV_MAX) {
+      // Never a tab with unsaved edits, never the one just opened.
+      const spare = ws.open.filter((k) => k !== key && !preview.isDirty(k));
+      const oldest = spare.sort((a, b) => (pvUsed.get(a) ?? 0) - (pvUsed.get(b) ?? 0))[0];
+      if (oldest) ws.open.splice(ws.open.indexOf(oldest), 1);
+    }
     tabs.save();
   }
   renderPvTabs();
 }
-function closePvTab(key: string) {
+/** Ask what to do with unsaved edits. "save", "discard" or "cancel". */
+async function unsavedChoice(text: string, title: string, save = "Save", discard = "Don't Save"): Promise<"save" | "discard" | "cancel"> {
+  const r = await message(text, { title, kind: "warning", buttons: { yes: save, no: discard, cancel: "Cancel" } });
+  return r === save || r === "Yes" ? "save" : r === discard || r === "No" ? "discard" : "cancel";
+}
+async function closePvTab(key: string) {
   const ws = tabs.activeWs;
+  if (!ws.open.includes(key)) return;
+  if (preview.isDirty(key)) {
+    const name = key.split("/").pop();
+    const c = await unsavedChoice(`${name} has changes you have not saved.`, `Save ${name}?`);
+    if (c === "cancel") return;
+    const p = await loadPreview();
+    if (c === "save" && !(await p.saveFile(key))) {
+      if (!(await ask(`${name} also changed on disk after you started editing. Saving replaces those changes with yours.`,
+        { title: "Save over the newer version?", kind: "warning", okLabel: "Save Anyway", cancelLabel: "Cancel" }))) return;
+      await p.saveFile(key, true);
+    }
+    if (c === "discard") p.discard(key);
+  }
   const i = ws.open.indexOf(key);
   if (i < 0) return;
   ws.open.splice(i, 1);
+  pvUsed.delete(key);
   if (preview.path === key || tabs.active?.previewPath === key) {
-    const next = ws.open[Math.min(i, ws.open.length - 1)];
+    // Back to the tab used before this one, like a browser.
+    const next = [...ws.open].sort((a, b) => (pvUsed.get(b) ?? 0) - (pvUsed.get(a) ?? 0))[0] ?? ws.open[Math.min(i, ws.open.length - 1)];
     if (next) previewOpen(next); else closePreview();
   }
   tabs.save();
   renderPvTabs();
 }
+async function closeOtherPvTabs(keep: string) {
+  for (const k of [...tabs.activeWs.open]) if (k !== keep) await closePvTab(k);
+}
+/** ⌥⌘← / ⌥⌘→: the previous or next preview tab. */
+function stepPvTab(dir: number) {
+  const open = tabs.activeWs.open;
+  if (!open.length) return;
+  const i = open.indexOf(tabs.active?.previewPath ?? "");
+  previewOpen(open[(i + dir + open.length) % open.length]);
+}
+function pvTabMenu(k: string) {
+  const file = k.startsWith("/");
+  const ws = tabs.activeWs;
+  const rel = file && k.startsWith(ws.root + "/") ? k.slice(ws.root.length + 1) : k;
+  void popup([
+    { text: "Close", action: () => void closePvTab(k) },
+    { text: "Close Others", enabled: ws.open.length > 1, action: () => void closeOtherPvTabs(k) },
+    ...(preview.isDirty(k) ? [null, { text: "Save", action: () => void loadPreview().then((p) => p.saveFile(k)) }, { text: "Discard Changes", action: () => void loadPreview().then((p) => p.discard(k)) }] : []),
+    ...(file ? [
+      null,
+      { text: "Copy Path", action: () => navigator.clipboard.writeText(k) },
+      { text: "Copy Relative Path", action: () => navigator.clipboard.writeText(rel) },
+      { text: "Type Path in Terminal", action: () => tabs.insert(quotePath(k) + " ") },
+      { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: k }) },
+    ] : []),
+  ]);
+}
 let pvSig = "";
 function renderPvTabs() {
   const ws = tabs.activeWs;
   const current = tabs.active?.previewPath ?? null;
-  const sig = JSON.stringify([ws?.id, current, ws?.open]);
+  const dirty = (ws?.open ?? []).filter((k) => preview.isDirty(k));
+  const sig = JSON.stringify([ws?.id, current, ws?.open, dirty]);
   if (sig === pvSig) return;
   pvSig = sig;
   pvTabs.replaceChildren(...(ws?.open ?? []).map((k) => {
     const b = document.createElement("div");
-    b.className = "pvtab" + (k === current ? " on" : "");
+    const edited = dirty.includes(k);
+    b.className = "pvtab" + (k === current ? " on" : "") + (edited ? " edited" : "");
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(k === current));
-    b.title = /^\//.test(k) ? k : pvLabel(k);
+    b.title = (/^\//.test(k) ? k : pvLabel(k)) + (edited ? "\nNot saved yet" : "");
     const name = document.createElement("span");
     name.textContent = pvLabel(k);
     const x = document.createElement("button");
     x.className = "x";
-    x.title = "Close";
+    x.title = edited ? "Close (asks about the unsaved changes)" : "Close";
+    x.setAttribute("aria-label", x.title);
     x.innerHTML = icon("close", 10);
-    x.onclick = (e) => { e.stopPropagation(); closePvTab(k); };
+    x.onclick = (e) => { e.stopPropagation(); void closePvTab(k); };
     b.append(name, x);
-    b.onclick = () => { if (k !== current) previewOpen(k); };
-    b.onauxclick = (e) => { if (e.button === 1) closePvTab(k); };
+    b.onclick = () => { if (!suppressClick && k !== current) previewOpen(k); };
+    b.onauxclick = (e) => { if (e.button === 1) void closePvTab(k); };
+    b.oncontextmenu = (e) => { e.preventDefault(); pvTabMenu(k); };
+    b.onpointerdown = (e) => startDrag(e, b, "x", "#pv-tabs .pvtab", (from, to, after) => {
+      const open = tabs.activeWs.open;
+      const [moved] = open.splice(from, 1);
+      let at = to > from ? to - 1 : to;
+      if (after) at++;
+      open.splice(at, 0, moved);
+      tabs.save();
+      pvSig = "";
+      renderPvTabs();
+    });
     return b;
   }));
   pvTabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -436,7 +573,9 @@ function drawAwake() {
   const on = left > 0;
   const h = Math.floor(left / 3600), m = Math.ceil((left % 3600) / 60);
   awakeBtn.classList.toggle("on", on);
-  awakeBtn.querySelector("span")!.textContent = !on ? "Keep Awake" : `Awake ${h ? `${h}h ` : ""}${m === 60 ? "" : `${m}m`}`.trim();
+  // Only the icon while off; the time left while on.
+  awakeBtn.querySelector("span")!.textContent = !on ? "" : `${h ? `${h}h ` : ""}${m === 60 ? "" : `${m}m`}`.trim();
+  awakeBtn.title = on ? "The Mac stays awake until then. Click to change." : "Keep the Mac awake for a while so agents keep working; the screen can still turn off and lock";
 }
 async function keepAwake(minutes: number) {
   try {
@@ -488,27 +627,24 @@ tabs.onChange = () => {
 let gitBranch: string | null = null;
 let repoWeb: string | null = null;
 const openUrl = (url: string) => invoke("open_url", { url });
-$("btn-repo").onclick = () => repoWeb && openUrl(repoWeb);
-$("btn-repo").oncontextmenu = (e) => {
-  e.preventDefault();
-  if (!repoWeb) return;
+/** The project's repository pages, offered in ⌘K when the folder has a GitHub or GitLab remote. */
+function repoCommands(): Cmd[] {
+  if (!repoWeb) return [];
   const web = repoWeb;
   const gh = new URL(web).hostname.endsWith("github.com");
-  popup([
-    { text: "Open Repository", action: () => openUrl(web) },
-    ...(gitBranch ? [{ text: `Open Branch “${gitBranch}”`, action: () => openUrl(`${web}/tree/${encodeURIComponent(gitBranch!)}`) }] : []),
-    null,
-    { text: gh ? "Pull Requests" : "Merge Requests", action: () => openUrl(gh ? `${web}/pulls` : `${web}/-/merge_requests`) },
-    { text: "Issues", action: () => openUrl(gh ? `${web}/issues` : `${web}/-/issues`) },
+  const site = gh ? "GitHub" : new URL(web).hostname.includes("gitlab") ? "GitLab" : "Repository";
+  return [
+    { label: `${site}: Open Repository`, run: () => openUrl(web) },
+    ...(gitBranch ? [{ label: `${site}: Open Branch “${gitBranch}”`, run: () => openUrl(`${web}/tree/${encodeURIComponent(gitBranch!)}`) }] : []),
+    { label: `${site}: ${gh ? "Pull Requests" : "Merge Requests"}`, run: () => openUrl(gh ? `${web}/pulls` : `${web}/-/merge_requests`) },
+    { label: `${site}: Issues`, run: () => openUrl(gh ? `${web}/issues` : `${web}/-/issues`) },
     ...(gh ? [
-      { text: "Actions", action: () => openUrl(`${web}/actions`) },
-      { text: "Releases", action: () => openUrl(`${web}/releases`) },
-      ...(gitBranch ? [null, { text: "Compare Branch / Open PR", action: () => openUrl(`${web}/compare/${encodeURIComponent(gitBranch!)}?expand=1`) }] : []),
+      { label: "GitHub: Actions", run: () => openUrl(`${web}/actions`) },
+      ...(gitBranch ? [{ label: "GitHub: Compare Branch / Open Pull Request", run: () => openUrl(`${web}/compare/${encodeURIComponent(gitBranch!)}?expand=1`) }] : []),
     ] : []),
-    null,
-    { text: "Copy Link", action: () => navigator.clipboard.writeText(web) },
-  ]);
-};
+    { label: `${site}: Copy Link`, run: () => navigator.clipboard.writeText(web) },
+  ];
+}
 async function refreshGit() {
   const root = treeRoot;
   if (!root || document.hidden) return;
@@ -520,14 +656,7 @@ async function refreshGit() {
   row.classList.toggle("hidden", !settings.gitPanel || !st.root || !n);
   row.querySelector("span")!.textContent = `${n} change${n === 1 ? "" : "s"}${st.branch ? ` on ${st.branch}` : ""}`;
   if (st.branch !== gitBranch) { gitBranch = st.branch; $("proj-branch").textContent = st.branch ?? ""; }
-  if (st.web !== repoWeb) {
-    repoWeb = st.web;
-    const b = $("btn-repo");
-    b.classList.toggle("hidden", !repoWeb);
-    const host = repoWeb ? new URL(repoWeb).hostname.replace(/^www\./, "") : "";
-    b.title = repoWeb ? `Open ${repoWeb.replace(/^https:\/\//, "")} in the browser\nRight-click for pull requests, issues and more` : "";
-    b.querySelector("span")!.textContent = host.startsWith("github") ? "GitHub" : host.startsWith("gitlab") ? "GitLab" : "Repository";
-  }
+  repoWeb = st.web;
   // Keep the preview's Changes segment in sync with what git sees.
   if (preview.path && tree.git.has(preview.path) !== preview.isChanged) preview.show(preview.path, tree.git.has(preview.path), true);
 }
@@ -773,14 +902,20 @@ function askBothPrompt() {
 }
 
 // ---------- keyboard ----------
+/** The last click was in the preview, so ⌘W means its tab even when nothing there has focus. */
+let inPanel = false;
+addEventListener("pointerdown", (e) => { inPanel = !!(e.target as HTMLElement).closest?.("#panel"); }, true);
+addEventListener("focusin", (e) => { if ((e.target as HTMLElement).closest?.(".term")) inPanel = false; });
 addEventListener("keydown", (e) => {
   if (renaming || palette.isOpen() || !isAppShortcut(e)) return;
   // Inside an editor (spreadsheet, document, code, notes) its own ⌘B/⌘F/⌘C… win; only navigation stays global.
   if ((e.target as HTMLElement).closest?.(".grid-root, .doc-edit, .cm-editor, .office")
-      && !(/^Digit[1-9]$/.test(e.code) || ["t", "w", "j", "p", "o", ",", "m", "n"].includes(e.key.toLowerCase()) || (e.ctrlKey && e.key === "Tab"))) return;
+      && !(/^Digit[1-9]$/.test(e.code) || ["t", "w", "j", "p", "o", ",", "m", "n", "arrowleft", "arrowright"].includes(e.key.toLowerCase()) || (e.ctrlKey && e.key === "Tab"))) return;
   e.preventDefault();
   e.stopPropagation();
   if (e.ctrlKey && e.key === "Tab") return tabs.cycle(e.shiftKey);
+  if (e.altKey && e.key === "ArrowLeft") return stepPvTab(-1);
+  if (e.altKey && e.key === "ArrowRight") return stepPvTab(1);
   if (e.key === "Enter") return askBothPrompt();
   if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
     const cmd = tabs.activeWs.commands[Number(e.code.slice(5)) - 1];
@@ -798,11 +933,15 @@ addEventListener("keydown", (e) => {
     case "g": return panels.review();
     case "l": return panels.queue();
     case "e": if (e.shiftKey) return panels.todos(); break;
+    case "h": if (e.shiftKey) return panels.replaceInFiles(); break;
     case "c": return tabs.copy(tabs.active, true);
     case "n": return e.shiftKey ? openNotes() : scratchFile();
     case "m": return toggleWide();
     case "t": return void (e.shiftKey ? tabs.reopen() : tabs.open());
-    case "w": return tabs.active && void closeTab(tabs.active);
+    case "w":
+      // In the preview, ⌘W closes the preview tab, not the terminal.
+      if ((inPanel || (e.target as HTMLElement).closest?.("#panel")) && tabs.active?.previewPath && !app.classList.contains("no-preview")) return void closePvTab(tabs.active.previewPath);
+      return tabs.active && void closeTab(tabs.active);
     case "j": return tabs.toggleAI();
     case "p": return goToTerminal();
     case "o": return findFile();
@@ -848,9 +987,15 @@ function commands(): Cmd[] {
     ...ws.commands.map((c, i) => ({ label: `Send ${c}`, keys: i < 9 ? `⌥⌘${i + 1}` : undefined, run: () => tabs.send(c) })),
     { label: "Project Overview", run: () => panels.overview() },
     { label: "Search Everywhere…", keys: "⌘⇧F", run: () => panels.searchEverywhere() },
+    { label: "Find and Replace in Files…", keys: "⌘⇧H", run: () => panels.replaceInFiles() },
     { label: "Find a File…", keys: "⌘O", run: () => findFile() },
     { label: "Review Changes", keys: "⌘⇧G", when: () => settings.gitPanel, run: () => panels.review() },
+    ...repoCommands(),
     { label: "New File", keys: "⌘N", run: () => scratchFile() },
+    { label: "Send Selection to Agent", keys: "⌘L", when: () => !!previewMod?.selection(), run: () => sendSelection() },
+    { label: "Save All Files", when: () => preview.dirtyPaths().length > 0, run: () => void loadPreview().then((p) => p.saveAll()) },
+    { label: "Next Preview Tab", keys: "⌥⌘→", when: () => tabs.activeWs.open.length > 1, run: () => stepPvTab(1) },
+    { label: "Previous Preview Tab", keys: "⌥⌘←", when: () => tabs.activeWs.open.length > 1, run: () => stepPvTab(-1) },
     ...AWAKE_CHOICES.map(([text, min]) => ({ label: `Keep the Mac Awake for ${text.toLowerCase()}`, run: () => void keepAwake(min) })),
     { label: "Let the Mac Sleep Again", when: () => awakeUntil > Date.now() / 1000, run: () => void keepAwake(0) },
     { label: "Project Notes", keys: "⌘⇧N", run: () => openNotes() },
@@ -1030,18 +1175,17 @@ function tell(t: Tab, what: string, detail: string, phone = detail) {
   if (canNotify && settings.notifications) sendNotification({ title: what, body: `${t.ws.name}.${detail}` });
   if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${phone}` }).catch(() => {});
 }
-tabs.onFinished = async (t, files) => {
+tabs.onFinished = (t, files, reply) => {
   const names = files.slice(0, 3).map((f) => f.split("/").pop()).join(", ");
-  // Claude and Codex: read the final message. Ending on a question means it waits for you.
-  const kind = tabs.effectiveKind(t);
-  if (kind !== "shell" && await invoke<string>("agent_idle", { kind, cwd: t.cwd }).catch(() => "") === "idle") {
-    const reply = await invoke<string>("agent_reply", { kind, cwd: t.cwd, prompt: "", since: 0 }).catch(() => "");
-    const q = questionOf(reply);
-    const changed = files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}.` : "";
-    if (q) return tell(t, `${tabs.title(t)} is asking you`, ` ${q}`, " It is waiting for your answer.");
-    if (reply) return tell(t, `${tabs.title(t)} is done`, ` ${gist(reply)}${changed}`, changed);
-  }
+  const changed = files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}.` : "";
+  if (t.askFrom === "reply") return tell(t, `${tabs.title(t)} is asking you`, ` ${t.asking}`, " It is waiting for your answer.");
+  if (reply) return tell(t, `${tabs.title(t)} is done`, ` ${gist(reply)}${changed}`, changed);
   tell(t, `${tabs.title(t)} is done`, files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}: ${names}${files.length > 3 ? "…" : ""}.` : "");
+};
+// A permission prompt or a multiple-choice question on an agent's screen.
+tabs.onAsking = (t, q) => {
+  if (isPermission(q)) tell(t, `${tabs.title(t)} needs your OK`, ` ${q}`, " It is waiting for your OK.");
+  else tell(t, `${tabs.title(t)} is asking you`, ` ${q}`, " It is waiting for your answer.");
 };
 // A queue tells you once, when its last task is done (each step is visible in the sidebar),
 // and whenever a task ended on a question (the queue goes on; the question stays in the list).
@@ -1090,6 +1234,7 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
   // one the server already gave up on (the phone was told it failed and may send it again).
   if (!settings.remote) return reply(410, { error: "Phone control is off on the Mac." });
   if (Date.now() > deadline) return reply(504, { error: "Fawn did not answer in time." });
+  if (tab && ["send", "choose", "key", "attach", "command"].includes(action)) tabs.answered(tab);
   if (action === "state") {
     return reply(200, {
       active: tabs.workspaces.indexOf(tabs.activeWs),
@@ -1321,6 +1466,14 @@ async function confirmQuit(): Promise<boolean> {
 }
 async function quit() {
   if (!(await confirmQuit())) return;
+  const dirty = preview.dirtyPaths();
+  if (dirty.length) {
+    const names = dirty.slice(0, 4).map((p) => p.split("/").pop()).join(", ") + (dirty.length > 4 ? "…" : "");
+    const c = await unsavedChoice(dirty.length === 1 ? `${names} has changes you have not saved.` : `${dirty.length} files have changes you have not saved: ${names}.`,
+      "Save before quitting?", dirty.length === 1 ? "Save" : "Save All", "Don't Save");
+    if (c === "cancel") return;
+    if (c === "save" && !(await (await loadPreview()).saveAll())) return;
+  }
   await preview.confirmLeave();
   await tabs.persist();
   invoke("quit_app");
