@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 Editing files in the preview:
 - Unsaved edits stay with their tab when you switch to another file (● on the tab). Closing the tab or quitting asks Save, Don't Save or Cancel.
