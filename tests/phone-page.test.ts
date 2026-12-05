@@ -8,7 +8,7 @@ import vm from "node:vm";
  */
 function fakeElement(): any {
   const children: any[] = [];
-  const el: any = new Proxy({ children, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false } }, {
+  const el: any = new Proxy({ children, style: { setProperty() {} }, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false } }, {
     get(t: any, k) {
       if (k in t) return t[k];
       if (k === "firstChild") return children[0] ?? null;
@@ -43,12 +43,14 @@ describe("phone page", () => {
         querySelectorAll: () => [],
         addEventListener() {},
         body: fakeElement(),
+        documentElement: fakeElement(),
         hidden: false,
       },
       navigator: {},
       fetch: async () => ({ ok: false, status: 401, json: async () => ({ pin: true }) }),
       setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
       createImageBitmap: async () => ({}),
+      innerHeight: 800, scrollY: 0, scrollTo() {}, addEventListener() {},
       console,
     };
     ctx.window = ctx;
@@ -57,5 +59,12 @@ describe("phone page", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(errors).toEqual([]);
     expect(store.get("fawn-token")).toBe("a".repeat(64));
+  });
+  it("declares no global that Safari already owns", () => {
+    // `const top = …` is fine in Node but a SyntaxError in Safari (window.top), which leaves the phone blank.
+    const html = readFileSync(new URL("../src-tauri/src/remote/phone.html", import.meta.url), "utf8");
+    const own = ["top", "parent", "self", "name", "status", "length", "origin", "frames", "opener", "closed", "location", "history", "screen", "event", "window", "document"];
+    const clash = [...html.matchAll(/^\s{2}(?:const|let|var|function|async function)\s+(\w+)/gm)].map((m) => m[1]).filter((n) => own.includes(n));
+    expect(clash).toEqual([]);
   });
 });

@@ -460,7 +460,7 @@ fn handle(ctx: &Ctx, mut req: http::Request) {
     let Ok(mut parsed) = serde_json::from_str::<Req>(&raw) else { return json(req, 400, "{}") };
     // Only a photo is large; everything else is a few kilobytes at most.
     if parsed.action != "photo" && raw.len() > 64 * 1024 { return json(req, 413, "{}"); }
-    const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo"];
+    const ALLOWED: &[&str] = &["state", "tail", "send", "key", "command", "agent", "choose", "queue", "queue-add", "queue-start", "queue-pause", "photo", "files", "file", "find"];
     if !ALLOWED.contains(&parsed.action.as_str()) { return json(req, 400, "{}"); }
     // Reading the body took time: check that phone control is still on before doing anything.
     if !ctx.on() { return json(req, 410, r#"{"error":"Phone control is off on the Mac."}"#); }

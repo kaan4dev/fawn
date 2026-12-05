@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectChoices, validChoice } from "../src/phonelib";
+import { detectChoices, validChoice, relTo, rankFiles } from "../src/phonelib";
 
 describe("questions an agent is waiting on", () => {
   it("reads Claude's permission prompt", () => {
@@ -28,5 +28,22 @@ describe("questions an agent is waiting on", () => {
   it("accepts only single option keys as answers", () => {
     expect(validChoice("1") && validChoice("y")).toBe(true);
     expect(validChoice("rm -rf /") || validChoice("12") || validChoice(1)).toBe(false);
+  });
+});
+
+describe("phone files", () => {
+  it("makes paths relative to the project only", () => {
+    expect(relTo("/u/proj", "/u/proj/docs/a.md")).toBe("docs/a.md");
+    expect(relTo("/u/proj/", "/u/proj/a.md")).toBe("a.md");
+    expect(relTo("/u/proj", "/u/project2/a.md")).toBeNull();
+    expect(relTo("/u/proj", "/etc/passwd")).toBeNull();
+  });
+  it("ranks file names above folders, starts above middles", () => {
+    const files = ["src/history.ts", "docs/history.md", "history/notes.md", "README.md", "src/İzin.md"];
+    expect(rankFiles(files, "hist").slice(0, 2).sort()).toEqual(["docs/history.md", "src/history.ts"]);
+    expect(rankFiles(files, "notes")).toEqual(["history/notes.md"]);
+    expect(rankFiles(files, "history md")).toEqual(["docs/history.md", "history/notes.md"]);
+    expect(rankFiles(files, "izin")).toEqual(["src/İzin.md"]);
+    expect(rankFiles(files, "  ")).toEqual([]);
   });
 });

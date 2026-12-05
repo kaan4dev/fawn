@@ -46,7 +46,8 @@ pub enum FileContent {
     Binary { size: u64 },
 }
 
-const MAX_TEXT: u64 = 2 * 1024 * 1024;
+/// Large enough for big XML (Tableau .twb, exports): CodeMirror only draws what is on screen.
+const MAX_TEXT: u64 = 64 * 1024 * 1024;
 
 /// Only regular files are read: a device (`/dev/zero` behind a symlink) never ends and a named
 /// pipe blocks on open, either of which would freeze the app.

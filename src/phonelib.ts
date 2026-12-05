@@ -37,3 +37,34 @@ export function detectChoices(lines: string[]): Prompt | null {
 export function validChoice(send: unknown): send is string {
   return typeof send === "string" && /^[0-9yn]$/.test(send);
 }
+
+/** `abs` relative to the project folder `root`, or null when it is outside. */
+export function relTo(root: string, abs: string): string | null {
+  const r = root.replace(/\/+$/, "");
+  if (abs === r) return "";
+  return abs.startsWith(r + "/") ? abs.slice(r.length + 1) : null;
+}
+
+/**
+ * Files matching what was typed on the phone, best first: the name before the folder, the start
+ * of the name before the middle. Turkish and English letters match either case.
+ */
+export function rankFiles(rels: string[], query: string, limit = 60): string[] {
+  const low = (s: string) => s.toLocaleLowerCase("tr").replace(/i̇/g, "i");
+  const words = low(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const scored: { rel: string; score: number }[] = [];
+  for (const rel of rels) {
+    const path = low(rel);
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    let score = 0;
+    for (const w of words) {
+      if (name.startsWith(w)) score += 4;
+      else if (name.includes(w)) score += 3;
+      else if (path.includes(w)) score += 1;
+      else { score = -1; break; }
+    }
+    if (score > 0) scored.push({ rel, score: score * 1000 - rel.length });
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.rel);
+}

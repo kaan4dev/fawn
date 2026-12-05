@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0
+
+- Tableau workbooks (.twb) and data sources (.tds) open with an outline above the XML: calculated fields with readable formulas (field ids shown as their names), parameters, data sources with their connection and table, worksheets, and dashboards with the sheets on them. Search covers names and formulas, in Turkish and English; click an item to select it in the XML.
+- Large text files open whole up to 64 MB (was 2 MB).
+- A web page that refuses to be shown inside another app (X-Frame-Options, frame-ancestors) no longer leaves the preview blank: it says why and offers Open in Window, a Fawn window of its own where the page works normally, logins included. The button is also on every web preview.
+
+Phone:
+- Read files on the phone: Browse files on the project page, search by name, open folders. Markdown is shown formatted (links to other notes open them), code as text with wrap and text size, pictures as pictures. Only files inside a project open in Fawn can be read, and each one is noted in the activity log.
+- The files button on a terminal lists what the agent changed in its last run. From any file, Mention in Claude puts `@path` in the message field.
+- Sturdier: polls no longer pile up on a slow network, the terminal is redrawn only when it changed (a selection or scroll position survives), the PIN pad keeps your digits while a poll runs, an error message goes away once Fawn answers again, the keyboard no longer covers the message field, the chosen project is remembered by folder, and a question you answered does not flash back.
+
 ## 0.13.0
 
 Editing files in the preview:

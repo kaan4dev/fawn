@@ -21,10 +21,11 @@
   html, body { margin: 0; height: 100%; background: var(--ink); color: var(--text); font: 16px/1.35 -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
   svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; transition: transform .28s cubic-bezier(.2,.8,.2,1); }
-  #term { transform: translateX(100%); background: var(--ink); }
-  body.in-term #home { transform: translateX(-28%); }
-  body.in-term #term { transform: none; }
+  /* Screens slide like an iPhone navigation stack. Their height follows the visible area, so the
+     keyboard never covers the message field. */
+  .screen { position: fixed; left: 0; right: 0; top: 0; height: var(--vvh, 100%); display: flex; flex-direction: column; background: var(--ink); transform: translateX(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+  .screen.on { transform: none; }
+  .screen.under { transform: translateX(-28%); }
   @media (prefers-reduced-motion: reduce) { .screen { transition: none; } }
 
   /* --- home --- */
@@ -64,7 +65,8 @@
   .bar .title { flex: 1; min-width: 0; text-align: center; }
   .bar .title b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar .title small { display: block; font-size: 12px; color: var(--faint); }
-  .bar .spacer { width: 52px; display: flex; justify-content: flex-end; }
+  .bar .spacer { min-width: 52px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+  .bar .back { min-width: 52px; }
   .switch { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; scrollbar-width: none; border-bottom: 1px solid var(--hair); }
   .switch::-webkit-scrollbar { display: none; }
   .switch button { flex: none; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 14px; color: var(--muted); }
@@ -94,6 +96,7 @@
   /* header buttons, sheet */
   .hbtn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; color: var(--muted); border-radius: 10px; }
   .hbtn .n { position: absolute; top: 2px; right: 0; font-size: 10px; font-weight: 600; background: var(--signal); color: var(--ink); border-radius: 8px; padding: 0 4px; }
+  .hbtn .n.plain { background: #4a4b52; color: var(--text); }
   .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 8; }
   .sheet.on { display: block; }
   .sheet .card { position: absolute; left: 0; right: 0; bottom: 0; max-height: 82vh; overflow-y: auto; background: #1f2024; border-radius: 18px 18px 0 0; padding: 10px 16px calc(var(--bottom) + 18px); }
@@ -124,10 +127,43 @@
   .pad .blank { background: none; }
   .pad .del { background: none; font-size: 17px; color: var(--muted); }
   .cam { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--raise); color: var(--muted); flex: none; }
+  /* --- files --- */
+  .search { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--hair); }
+  .search input { width: 100%; height: 38px; border-radius: 11px; border: 0; background: var(--panel); color: var(--text); padding: 0 12px; font: 16px -apple-system, sans-serif; outline: none; -webkit-appearance: none; }
+  .search[hidden] { display: none; }
+  .fbody { flex: 1; overflow-y: auto; padding: 12px 12px calc(var(--bottom) + 24px); -webkit-overflow-scrolling: touch; }
+  .row.file { min-height: 52px; padding: 10px 14px; width: 100%; }
+  .row.file .glyph { background: none; width: 22px; }
+  .crumbs { color: var(--faint); font-size: 13px; margin: 0 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .hbtn.txt { width: auto; padding: 0 8px; font-size: 15px; font-weight: 600; }
+  /* --- reader --- */
+  .rbody { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; -webkit-user-select: text; user-select: text; }
+  .rbody .note { margin: 10px 14px 0; padding: 8px 12px; border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+  .rbody pre.code { margin: 0; padding: 14px 14px calc(var(--bottom) + 28px); font: calc(var(--rs, 1) * 12px)/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; overflow: visible; }
+  .rbody pre.code.nowrap { white-space: pre; word-break: normal; }
+  .rbody img.pic { display: block; max-width: 100%; margin: 16px auto; border-radius: 8px; }
+  .md { padding: 16px 18px calc(var(--bottom) + 32px); font-size: calc(var(--rs, 1) * 16px); line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
+  .md h1, .md h2, .md h3 { line-height: 1.25; margin: 1.3em 0 .5em; letter-spacing: -.01em; }
+  .md h1 { font-size: 1.6em; } .md h2 { font-size: 1.3em; } .md h3 { font-size: 1.1em; }
+  .md > :first-child { margin-top: 0; }
+  .md a { color: #9db8e8; text-decoration: none; }
+  .md code { font: .86em var(--mono); background: var(--raise); padding: 1px 5px; border-radius: 5px; }
+  .md pre { background: var(--panel); padding: 12px; border-radius: 10px; overflow-x: auto; white-space: pre; }
+  .md pre code { background: none; padding: 0; font-size: .8em; }
+  .md blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--raise); color: var(--muted); }
+  .md table { border-collapse: collapse; display: block; overflow-x: auto; font-size: .88em; }
+  .md th, .md td { border: 1px solid var(--hair); padding: 5px 8px; text-align: left; }
+  .md hr { border: 0; border-top: 1px solid var(--hair); }
+  .md img { max-width: 100%; }
+  .md ul, .md ol { padding-left: 1.4em; }
+  .md li + li { margin-top: .2em; }
+  .rdock { flex: none; display: none; padding: 8px 12px calc(var(--bottom) + 8px); border-top: 1px solid var(--hair); background: rgba(23,24,27,.96); }
+  .rdock.on { display: block; }
+  .rdock button { width: 100%; height: 44px; border-radius: 12px; background: var(--raise); font-weight: 600; font-size: 15px; }
 </style>
 </head>
 <body>
-<section class="screen" id="home">
+<section class="screen on" id="home">
   <nav class="projects" id="projects" aria-label="Projects"></nav>
   <div class="home-body">
     <h1 id="pname">Fawn</h1>
@@ -138,14 +174,20 @@
     </div>
     <div class="label">Terminals</div>
     <div class="list" id="terms"></div>
+    <div class="label" style="margin-top:22px">Files</div>
+    <div class="list"><button class="row" id="browse" style="width:100%"><span class="glyph"><svg class="ic" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.6c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></svg></span><span class="text"><b>Browse files</b><small>Read notes and code in this project</small></span><svg class="ic chev" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button></div>
   </div>
 </section>
 
 <section class="screen" id="term" aria-hidden="true">
   <header class="bar">
-    <button class="back" id="back"><svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+    <button class="back" data-back aria-label="Back"><svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
     <div class="title"><b id="ttitle"></b><small id="tsub"></small></div>
-    <div class="spacer"><button class="hbtn" id="qbtn" aria-label="Task queue"><svg class="ic" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.3 3.2l1 .8-1 .8M2.3 7.2l1 .8-1 .8"/></svg></button><span class="dot" id="tdot"></span></div>
+    <div class="spacer">
+      <button class="hbtn" id="fbtn" aria-label="Files"><svg class="ic" viewBox="0 0 16 16"><path d="M4 1.8h5l3.2 3.2v8.7c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V2.3c0-.3.2-.5.5-.5z"/><path d="M9 1.8V5h3.2"/></svg></button>
+      <button class="hbtn" id="qbtn" aria-label="Task queue"><svg class="ic" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.3 3.2l1 .8-1 .8M2.3 7.2l1 .8-1 .8"/></svg></button>
+      <span class="dot" id="tdot"></span>
+    </div>
   </header>
   <nav class="switch" id="switch" aria-label="Terminals in this project"></nav>
   <pre id="out" aria-live="polite"></pre>
@@ -162,6 +204,31 @@
     </div>
   </div>
 </section>
+
+<section class="screen" id="files" aria-hidden="true">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+    <div class="title"><b id="ftitle">Files</b><small id="fsub"></small></div>
+    <div class="spacer"><button class="hbtn txt" id="fall">All</button></div>
+  </header>
+  <div class="search" id="fsearch"><input id="fq" type="search" placeholder="Find a file by name" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></div>
+  <div class="fbody" id="fbody"><div class="crumbs" id="crumbs"></div><div class="list" id="flist"></div></div>
+</section>
+
+<section class="screen" id="reader" aria-hidden="true">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+    <div class="title"><b id="rtitle"></b><small id="rsub"></small></div>
+    <div class="spacer">
+      <button class="hbtn txt" id="rmode" aria-label="Show the Markdown source">Source</button>
+      <button class="hbtn txt" id="rwrap" aria-label="Wrap long lines">Wrap</button>
+      <button class="hbtn txt" id="rsize" aria-label="Text size">Aa</button>
+    </div>
+  </header>
+  <div class="rbody" id="rbody"></div>
+  <div class="rdock" id="rdock"><button id="rmention"></button></div>
+</section>
+
 <div class="status" id="status"></div>
 <div class="lock" id="lock" role="dialog" aria-label="Enter PIN">
   <h2>Enter your Fawn PIN</h2>
@@ -195,10 +262,32 @@
     codex: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 5l3 3-3 3"/><path d="M8 11.5h5"/></svg>',
     shell: '<svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8 10h3"/></svg>',
     chev: '<svg class="ic chev" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></svg>',
+    folder: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.6c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></svg>',
+    file: '<svg class="ic" viewBox="0 0 16 16"><path d="M4 1.8h5l3.2 3.2v8.7c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V2.3c0-.3.2-.5.5-.5z"/><path d="M9 1.8V5h3.2"/></svg>',
   };
-  let state = null, project = Number(localStorage.getItem("fawn-project") || 0), current = null, timer = 0;
+  // The project is remembered by its folder, not its position: closing a tab on the Mac must not
+  // switch the phone to another project.
+  let state = null, project = 0, projectPath = localStorage.getItem("fawn-project-path") || "", current = null, currentKind = "", timer = 0;
 
-  function toast(text, ms = 2200) { const s = $("status"); s.textContent = text; s.classList.add("on"); clearTimeout(toast.t); if (ms) toast.t = setTimeout(() => s.classList.remove("on"), ms); }
+  // --- small helpers ---
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  const base = (p) => p.slice(p.lastIndexOf("/") + 1);
+  const dirOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+  const join = (a, b) => (a ? a + "/" + b : b);
+  const size = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  function ago(sec) {
+    const d = Date.now() / 1000 - sec;
+    if (d < 60) return "just now";
+    if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+    if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+    if (d < 86400 * 7) return `${Math.floor(d / 86400)} d ago`;
+    return new Date(sec * 1000).toLocaleDateString();
+  }
+  function toast(text, ms = 2200, err = false) { const s = $("status"); s.textContent = text; s.classList.add("on"); toast.err = err; clearTimeout(toast.t); if (ms) toast.t = setTimeout(() => s.classList.remove("on"), ms); }
+  /** A request worked again: an error that was left on screen is out of date. */
+  function ok() { if (toast.err) { $("status").classList.remove("on"); toast.err = false; } }
+  const locked = () => $("lock").classList.contains("on");
+
   async function api(action, body = {}) {
     let r;
     try { r = await fetch("/api", { method: "POST", headers: { "X-Fawn-Token": token, "X-Fawn-Session": session, "Content-Type": "application/json" }, body: JSON.stringify({ action, body }) }); }
@@ -206,25 +295,76 @@
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && data.pin) { showLock(); throw new Error("Enter your PIN."); }
     if (!r.ok) throw new Error(data.error || "Fawn is not reachable. Is the Mac awake and Fawn open?");
+    ok();
     return data;
   }
+
+  // --- the screen stack ---
+  const stack = ["home"];
+  const topScreen = () => stack[stack.length - 1];
+  function show() {
+    for (const id of ["home", "term", "files", "reader"]) {
+      const i = stack.indexOf(id), s = $(id);
+      s.classList.toggle("on", i === stack.length - 1);
+      s.classList.toggle("under", i >= 0 && i < stack.length - 1);
+      s.setAttribute("aria-hidden", i === stack.length - 1 ? "false" : "true");
+    }
+    clearInterval(timer);
+    if (topScreen() === "term") timer = setInterval(() => tail(false), 1500);
+  }
+  function push(id) {
+    const at = stack.indexOf(id);
+    if (at >= 0) stack.splice(at); // already open lower down: go back to it
+    stack.push(id);
+    show();
+  }
+  function pop() {
+    if (stack.length === 1) return;
+    // In a folder, back goes up one folder first.
+    if (topScreen() === "files" && !files.changed && !$("fq").value.trim() && files.path) { files.path = dirOf(files.path); loadFiles(); return; }
+    const left = stack.pop();
+    if (left === "term") current = null;
+    show();
+    if (topScreen() === "home") refreshHome();
+    if (topScreen() === "term") tail(false);
+  }
+  document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = pop));
+  // Swipe right from the left edge goes back, like any iPhone app.
+  let sx = null;
+  document.addEventListener("touchstart", (e) => { sx = stack.length > 1 && e.touches[0].clientX < 24 ? e.touches[0].clientX : null; }, { passive: true });
+  document.addEventListener("touchend", (e) => { if (sx !== null && e.changedTouches[0].clientX - sx > 80) pop(); sx = null; }, { passive: true });
+  // Keep the screens the size of what is visible: with the keyboard up, the message field stays above it.
+  function fit() {
+    const vv = window.visualViewport;
+    document.documentElement.style.setProperty("--vvh", (vv ? vv.height : window.innerHeight) + "px");
+    if (window.scrollY) window.scrollTo(0, 0);
+  }
+  if (window.visualViewport) { window.visualViewport.addEventListener("resize", fit); window.visualViewport.addEventListener("scroll", fit); }
+  window.addEventListener("resize", fit);
+  fit();
 
   // --- PIN lock ---
   let entered = "";
   function showLock(msg) {
-    entered = ""; drawDots();
+    // Already showing: keep the digits typed so far (a poll in the background must not wipe them).
+    if (!locked()) { entered = ""; drawDots(); }
     if (msg) { $("lockmsg").textContent = msg; $("lockmsg").className = "bad"; }
     $("lock").classList.add("on");
+    document.activeElement && document.activeElement.blur && document.activeElement.blur();
   }
   function drawDots() { [...$("dots").children].forEach((d, i) => d.classList.toggle("on", i < entered.length)); }
+  let pinBusy = false;
   async function submitPin() {
+    if (pinBusy) return;
+    pinBusy = true;
     const r = await fetch("/pin", { method: "POST", headers: { "X-Fawn-Token": token, "Content-Type": "application/json" }, body: JSON.stringify({ pin: entered }) }).catch(() => null);
     const data = r ? await r.json().catch(() => ({})) : { error: "Fawn is not reachable." };
+    pinBusy = false;
     entered = ""; drawDots();
     if (r && r.ok && data.session) {
       session = data.session; localStorage.setItem("fawn-session", session);
       $("lock").classList.remove("on"); $("lockmsg").textContent = "The PIN you set on the Mac."; $("lockmsg").className = "";
-      current === null ? refreshHome() : tail(true);
+      if (topScreen() === "term") tail(true); else if (topScreen() === "files") loadFiles(); else if (topScreen() === "reader") loadFile(); else refreshHome();
     } else {
       $("lockmsg").textContent = data.error || "Wrong PIN."; $("lockmsg").className = "bad";
       if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
@@ -235,6 +375,7 @@
     const b = el("button", k === "" ? "blank" : k === "del" ? "del" : "", k === "del" ? "Delete" : k);
     if (k === "") b.disabled = true;
     b.onclick = () => {
+      if (pinBusy) return;
       if (k === "del") entered = entered.slice(0, -1);
       else if (entered.length < 6) entered += k;
       drawDots();
@@ -242,18 +383,18 @@
     };
     pad.appendChild(b);
   }
-  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
+  // --- home ---
   function drawHome() {
     const nav = $("projects");
     nav.replaceChildren(...state.projects.map((p, i) => {
       const b = el("button", "proj" + (i === project ? " on" : ""), p.name);
       if (i !== project && p.terminals.some((t) => t.status === "ready")) b.appendChild(el("span", "sig"));
-      b.onclick = () => { project = i; localStorage.setItem("fawn-project", i); drawHome(); };
+      b.onclick = () => { project = i; projectPath = p.path; localStorage.setItem("fawn-project-path", p.path); drawHome(); };
       return b;
     }));
     const p = state.projects[project];
-    if (!p) { $("pname").textContent = "Fawn"; $("terms").replaceChildren(el("div", "empty", "No projects are open in Fawn.")); return; }
+    if (!p) { $("pname").textContent = "Fawn"; $("ppath").textContent = ""; $("terms").replaceChildren(el("div", "empty", "No projects are open in Fawn.")); return; }
     $("pname").textContent = p.name;
     $("ppath").textContent = p.path;
     const list = $("terms");
@@ -272,91 +413,119 @@
     if (!p.terminals.length) list.appendChild(el("div", "empty", "No terminals in this project. Start Claude or Codex above."));
   }
 
+  let homeBusy = false;
+  async function loadState() {
+    state = await api("state");
+    const i = state.projects.findIndex((p) => p.path === projectPath);
+    project = i >= 0 ? i : Math.max(0, state.active);
+    if (state.projects[project]) projectPath = state.projects[project].path;
+  }
   async function refreshHome() {
-    try {
-      state = await api("state");
-      if (project >= state.projects.length) project = Math.max(0, state.active);
-      drawHome();
-    } catch (e) {
-      $("terms").replaceChildren(el("div", "empty", token ? e.message : "Open the pairing link from Fawn: Settings › Phone, then scan the code."));
-    }
+    if (homeBusy || locked()) return;
+    homeBusy = true;
+    try { await loadState(); drawHome(); }
+    catch (e) { if (!state) $("terms").replaceChildren(el("div", "empty", token ? e.message : "Open the pairing link from Fawn: Settings › Phone, then scan the code.")); else toast(e.message, 0, true); }
+    finally { homeBusy = false; }
   }
 
+  // --- terminal ---
   function openTerm(key) {
     current = key;
-    document.body.classList.add("in-term");
-    $("term").setAttribute("aria-hidden", "false");
+    lastSig = ""; askKey = "";
+    $("out").replaceChildren();
+    push("term");
     drawSwitch();
     tail(true);
-    clearInterval(timer);
-    timer = setInterval(() => tail(false), 1500);
-  }
-  function closeTerm() {
-    current = null;
-    clearInterval(timer);
-    document.body.classList.remove("in-term");
-    $("term").setAttribute("aria-hidden", "true");
-    refreshHome();
   }
   function drawSwitch() {
     const p = state && state.projects[project];
-    $("switch").replaceChildren(...(p ? p.terminals : []).map((t) => {
+    const terms = p ? p.terminals : [];
+    $("switch").style.display = terms.length > 1 ? "" : "none";
+    $("switch").replaceChildren(...terms.map((t) => {
       const b = el("button", t.key === current ? "on" : "");
       b.innerHTML = ICON[t.kind] || ICON.shell;
       b.append(t.title);
-      b.onclick = () => { current = t.key; drawSwitch(); tail(true); };
+      if (t.key !== current && t.status === "ready") b.appendChild(el("span", "dot ready"));
+      b.onclick = () => { if (t.key !== current) openTerm(t.key); };
       return b;
     }));
+    $("chips").style.display = p && p.commands.length ? "" : "none";
     $("chips").replaceChildren(...(p ? p.commands : []).map((c) => {
       const b = el("button", "", c);
       b.onclick = () => api("command", { key: current, cmd: c }).then(() => { toast(`Sent ${c}`); setTimeout(() => tail(false), 400); }).catch((e) => toast(e.message));
       return b;
     }));
   }
+  // Polls never pile up on a slow network, and an answer for a terminal you already left is dropped.
+  let tailSeq = 0, tailBusy = false, lastSig = "", changed = [], polls = 0;
   async function tail(jump) {
-    if (current === null) return;
+    if (current === null || locked() || document.hidden) return;
+    if (!jump && tailBusy) return;
+    const my = ++tailSeq, key = current;
+    tailBusy = true;
     try {
-      const d = await api("tail", { key: current });
+      const d = await api("tail", { key });
+      if (my !== tailSeq || key !== current) return;
       $("ttitle").textContent = d.title;
       $("tsub").textContent = d.project;
       $("tdot").className = "dot " + (d.status || "");
+      currentKind = d.kind;
+      if (Number.isInteger(d.project_index)) project = d.project_index;
       const pre = $("out");
-      const atBottom = jump || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
-      const frag = document.createDocumentFragment();
-      d.lines.forEach((segs, i) => {
-        for (const [text, fg, bold, dim] of segs) {
-          const s = document.createElement("span");
-          s.textContent = text;
-          if (fg) s.style.color = fg;
-          if (bold) s.className = "b";
-          if (dim) s.className += " d";
-          frag.appendChild(s);
-        }
-        if (i < d.lines.length - 1) frag.appendChild(document.createTextNode("\n"));
-      });
-      pre.replaceChildren(frag);
-      if (atBottom) pre.scrollTop = pre.scrollHeight;
+      // Redrawn only when something changed: a selection or a scroll position survives the poll.
+      const sig = JSON.stringify(d.lines);
+      if (sig !== lastSig) {
+        lastSig = sig;
+        const atBottom = jump || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
+        const frag = document.createDocumentFragment();
+        d.lines.forEach((segs, i) => {
+          for (const [text, fg, bold, dim] of segs) {
+            const s = document.createElement("span");
+            s.textContent = text;
+            if (fg) s.style.color = fg;
+            s.className = (bold ? "b" : "") + (dim ? " d" : "");
+            frag.appendChild(s);
+          }
+          if (i < d.lines.length - 1) frag.appendChild(document.createTextNode("\n"));
+        });
+        pre.replaceChildren(frag);
+        if (atBottom) pre.scrollTop = pre.scrollHeight;
+      } else if (jump) pre.scrollTop = pre.scrollHeight;
       drawAsk(d.prompt);
       lastQueue = d.queue;
       const n = d.queue && d.queue.items.length ? `${Math.min(d.queue.done, d.queue.items.length)}/${d.queue.items.length}` : "";
       $("qbtn").querySelector(".n")?.remove();
       if (n) $("qbtn").appendChild(el("span", "n", n));
       if ($("sheet").classList.contains("on")) drawQueue();
-    } catch (e) { toast(e.message, 0); }
+      changed = d.changed || [];
+      $("fbtn").querySelector(".n")?.remove();
+      if (changed.length) $("fbtn").appendChild(el("span", "n plain", String(changed.length)));
+      // Now and then, the other terminals of the project too (new ones, their status).
+      if (++polls % 4 === 0) loadState().then(drawSwitch).catch(() => {});
+    } catch (e) { if (my === tailSeq) toast(e.message, 0, true); }
+    finally { if (my === tailSeq) tailBusy = false; }
   }
 
   // --- permission questions ---
-  let askKey = "";
+  let askKey = "", answeredAt = 0;
   function drawAsk(p) {
     const box = $("ask");
     if (!p) { box.classList.remove("on"); askKey = ""; return; }
+    // Just answered: the screen may not have caught up yet.
+    if (Date.now() - answeredAt < 2500) return;
     const key = p.question + p.choices.map((c) => c.label).join("|");
-    if (key === askKey) return;
+    if (key === askKey && box.classList.contains("on")) return;
     askKey = key;
     $("askq").textContent = p.question;
     $("asko").replaceChildren(...p.choices.map((c) => {
       const b = el("button", "", c.label);
-      b.onclick = () => api("choose", { key: current, send: c.send }).then(() => { box.classList.remove("on"); setTimeout(() => tail(false), 500); }).catch((e) => toast(e.message));
+      b.onclick = () => {
+        box.querySelectorAll("button").forEach((x) => (x.disabled = true));
+        api("choose", { key: current, send: c.send })
+          .then(() => { box.classList.remove("on"); answeredAt = Date.now(); setTimeout(() => tail(false), 600); })
+          .catch((e) => toast(e.message))
+          .finally(() => box.querySelectorAll("button").forEach((x) => (x.disabled = false)));
+      };
       return b;
     }));
     box.classList.add("on");
@@ -406,29 +575,164 @@
     try {
       toast(`Opening ${b.textContent.trim()}…`);
       const r = await api("agent", { kind: b.dataset.agent, project });
-      state = await api("state");
+      await loadState();
       if (r.key !== null) openTerm(r.key);
     } catch (e) { toast(e.message); }
   }));
-  $("back").onclick = closeTerm;
   const text = $("text");
-  text.addEventListener("input", () => { text.style.height = "auto"; text.style.height = text.scrollHeight + "px"; $("send").disabled = !text.value.trim(); });
+  const grow = () => { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 150) + "px"; $("send").disabled = !text.value.trim(); };
+  text.addEventListener("input", grow);
+  let sending = false;
   $("send").onclick = async () => {
     const v = text.value;
-    if (!v.trim() || current === null) return;
-    $("send").disabled = true;
-    try { await api("send", { key: current, text: v, enter: true }); text.value = ""; text.style.height = "auto"; setTimeout(() => tail(true), 500); }
-    catch (e) { toast(e.message); $("send").disabled = false; }
+    if (!v.trim() || current === null || sending) return;
+    sending = true; $("send").disabled = true;
+    try { await api("send", { key: current, text: v, enter: true }); text.value = ""; grow(); setTimeout(() => tail(true), 500); }
+    catch (e) { toast(e.message); }
+    finally { sending = false; $("send").disabled = !text.value.trim(); }
   };
   document.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => current !== null && api("key", { key: current, name: b.dataset.key }).then(() => setTimeout(() => tail(false), 300)).catch((e) => toast(e.message))));
-  // Swipe right from the left edge goes back, like any iPhone app.
-  let sx = null;
-  $("term").addEventListener("touchstart", (e) => { sx = e.touches[0].clientX < 30 ? e.touches[0].clientX : null; }, { passive: true });
-  $("term").addEventListener("touchend", (e) => { if (sx !== null && e.changedTouches[0].clientX - sx > 80) closeTerm(); sx = null; }, { passive: true });
+
+  // --- files: browse a project, or what the agent just changed ---
+  const files = { project: 0, path: "", changed: null };
+  const projName = () => (state && state.projects[files.project] ? state.projects[files.project].name : "Files");
+  function openFiles(proj, changedList) {
+    files.project = proj; files.path = ""; files.changed = changedList;
+    $("fq").value = "";
+    push("files");
+    loadFiles();
+  }
+  $("browse").onclick = () => openFiles(project, null);
+  $("fbtn").onclick = () => openFiles(project, changed.length ? changed : null);
+  function fileRow(rel, name, sub, dir) {
+    const row = el("button", "row file");
+    const g = el("span", "glyph"); g.innerHTML = dir ? ICON.folder : ICON.file;
+    const t = el("span", "text"); t.append(el("b", "", name));
+    if (sub) t.append(el("small", "", sub));
+    row.append(g, t);
+    if (dir) { const c = el("span"); c.innerHTML = ICON.chev; row.appendChild(c.firstChild); }
+    row.onclick = () => { if (dir) { files.path = rel; loadFiles(); } else openFile(files.project, rel); };
+    return row;
+  }
+  let filesSeq = 0;
+  async function loadFiles() {
+    const my = ++filesSeq;
+    const list = $("flist");
+    const q = $("fq").value.trim();
+    $("fsearch").hidden = !!files.changed;
+    $("fall").style.visibility = files.changed ? "" : "hidden";
+    if (files.changed) {
+      $("ftitle").textContent = "Changed files";
+      $("fsub").textContent = `${files.changed.length} in the agent's last run`;
+      $("crumbs").textContent = "";
+      list.replaceChildren(...files.changed.map((rel) => fileRow(rel, base(rel), dirOf(rel), false)));
+      return;
+    }
+    $("ftitle").textContent = q ? "Search" : files.path ? base(files.path) : projName();
+    $("fsub").textContent = q ? projName() : files.path ? "" : "All files";
+    $("crumbs").textContent = q ? "" : files.path ? projName() + " / " + files.path.split("/").join(" / ") : "";
+    if (!list.children.length || list.firstChild.className === "empty") list.replaceChildren(el("div", "empty", "Loading…"));
+    try {
+      if (q) {
+        const d = await api("find", { project: files.project, query: q });
+        if (my !== filesSeq) return;
+        list.replaceChildren(...d.files.map((rel) => fileRow(rel, base(rel), dirOf(rel), false)));
+        if (!d.files.length) list.appendChild(el("div", "empty", `No file names contain "${q}".`));
+      } else {
+        const d = await api("files", { project: files.project, path: files.path });
+        if (my !== filesSeq) return;
+        list.replaceChildren(...d.entries.map((e) => fileRow(join(files.path, e.name), e.name, e.dir ? "" : `${size(e.size)} · ${ago(e.modified)}`, e.dir)));
+        if (!d.entries.length) list.appendChild(el("div", "empty", "This folder is empty."));
+        $("fbody").scrollTop = 0;
+      }
+    } catch (e) { if (my === filesSeq) list.replaceChildren(el("div", "empty", e.message)); }
+  }
+  $("fall").onclick = () => { files.changed = null; files.path = ""; loadFiles(); };
+  let findTimer = 0;
+  $("fq").addEventListener("input", () => { clearTimeout(findTimer); findTimer = setTimeout(loadFiles, 250); });
+  $("fq").addEventListener("keydown", (e) => { if (e.key === "Enter") $("fq").blur(); });
+
+  // --- reader ---
+  const reader = { project: 0, rel: "", source: false, wrap: true, size: Number(localStorage.getItem("fawn-rsize") || 1) };
+  const SIZES = [0.88, 1, 1.15, 1.3];
+  const MD = /\.(md|markdown|mdx)$/i;
+  function openFile(proj, rel) {
+    reader.project = proj; reader.rel = rel; reader.source = false;
+    push("reader");
+    loadFile();
+  }
+  function applySize() { $("rbody").style.setProperty("--rs", SIZES[reader.size] || 1); }
+  $("rsize").onclick = () => { reader.size = (reader.size + 1) % SIZES.length; localStorage.setItem("fawn-rsize", reader.size); applySize(); };
+  $("rmode").onclick = () => { reader.source = !reader.source; loadFile(); };
+  $("rwrap").onclick = () => { reader.wrap = !reader.wrap; $("rbody").querySelector("pre.code")?.classList.toggle("nowrap", !reader.wrap); $("rwrap").style.color = reader.wrap ? "" : "var(--text)"; };
+  /** A relative link in a note: resolve it against the note's folder. */
+  function resolve(from, href) {
+    const parts = (href.startsWith("/") ? [] : dirOf(from).split("/").filter(Boolean));
+    for (const p of href.split("/")) { if (p === "..") parts.pop(); else if (p && p !== ".") parts.push(p); }
+    return parts.join("/");
+  }
+  let readSeq = 0;
+  async function loadFile() {
+    const my = ++readSeq;
+    const { rel } = reader;
+    $("rtitle").textContent = base(rel);
+    $("rsub").textContent = dirOf(rel) || projName();
+    $("rmode").style.display = MD.test(rel) ? "" : "none";
+    $("rmode").textContent = reader.source ? "Read" : "Source";
+    $("rwrap").style.display = "none";
+    const body = $("rbody");
+    body.replaceChildren(el("div", "empty", "Loading…"));
+    body.scrollTop = 0;
+    applySize();
+    // Mention the file to the agent this terminal runs.
+    const term = stack.includes("term") && current !== null;
+    $("rdock").classList.toggle("on", term);
+    if (term) $("rmention").textContent = `Mention in ${$("ttitle").textContent || "the agent"}`;
+    let f;
+    try { f = await api("file", { project: reader.project, path: rel, source: reader.source }); }
+    catch (e) { if (my === readSeq) body.replaceChildren(el("div", "empty", e.message)); return; }
+    if (my !== readSeq) return;
+    body.replaceChildren();
+    if (f.truncated) body.appendChild(el("div", "note", `Large file: showing the first 2 MB of ${size(f.size)}.`));
+    if (f.kind === "image") {
+      const img = el("img", "pic"); img.alt = base(rel); img.src = `data:${f.mime};base64,${f.data}`;
+      body.appendChild(img);
+    } else if (f.kind === "binary") {
+      body.appendChild(el("div", "empty", `This file (${size(f.size)}) cannot be shown on the phone. Open it on the Mac.`));
+    } else if (f.html !== undefined) {
+      const div = el("div", "md");
+      div.innerHTML = f.html; // rendered and sanitised (DOMPurify) on the Mac
+      // Pictures with a relative address cannot load here: show their description instead.
+      div.querySelectorAll("img").forEach((i) => { if (!/^data:image\//.test(i.getAttribute("src") || "")) i.replaceWith(el("em", "", i.alt ? `[${i.alt}]` : "")); });
+      div.querySelectorAll("a").forEach((a) => {
+        const href = a.getAttribute("href") || "";
+        a.onclick = (e) => {
+          e.preventDefault();
+          if (/^https?:\/\//i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+          else if (href.startsWith("#")) div.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"], [id="user-content-${CSS.escape(decodeURIComponent(href.slice(1)))}"]`)?.scrollIntoView();
+          else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) { try { openFile(reader.project, resolve(reader.rel, decodeURIComponent(href.split(/[?#]/)[0]))); } catch { /* bad link */ } }
+        };
+      });
+      body.appendChild(div);
+    } else {
+      const pre = el("pre", "code" + (reader.wrap ? "" : " nowrap"), f.content);
+      body.appendChild(pre);
+      $("rwrap").style.display = "";
+    }
+  }
+  $("rmention").onclick = () => {
+    const rel = reader.rel;
+    const ref = currentKind === "claude" ? "@" + rel.replace(/ /g, "\\ ") : /\s/.test(rel) ? `"${rel}"` : rel;
+    text.value = (text.value && !/\s$/.test(text.value) ? text.value + " " : text.value) + ref + " ";
+    grow();
+    push("term");
+    tail(false);
+    setTimeout(() => text.focus(), 320);
+  };
 
   refreshHome();
-  setInterval(() => { if (current === null && !document.hidden) refreshHome(); }, 3000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) (current === null ? refreshHome() : tail(false)); });
+  setInterval(() => { if (topScreen() === "home" && !document.hidden) refreshHome(); }, 3000);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) return; fit(); if (topScreen() === "term") tail(false); else if (topScreen() === "home") refreshHome(); });
 </script>
 </body>
 </html>

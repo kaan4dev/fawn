@@ -172,6 +172,7 @@ export class Preview {
     this.viewIsFile = false;
     this.view?.destroy();
     this.view = null;
+    this.body.onclick = null;
     this.body.replaceChildren();
   }
 
@@ -282,22 +283,40 @@ export class Preview {
 
   /** A local dev server (or any page) inside the panel. */
   showUrl(url: string) {
-    ++this.token;
+    const my = ++this.token;
     this.path = url;
     this.reset();
     this.head(url.replace(/^https?:\/\//, ""), url, false);
     const bar = document.createElement("div");
     bar.className = "web-bar";
-    bar.innerHTML = `<button data-a="reload" title="Reload">Reload</button><button data-a="open" title="Open in your browser">Open in Browser</button>`;
+    bar.innerHTML = `<button data-a="reload" title="Reload">Reload</button><button data-a="window" title="Open in a Fawn window of its own: logins and cookies work there">Open in Window</button><button data-a="open" title="Open in your browser">Open in Browser</button>`;
     const frame = document.createElement("iframe");
     frame.className = "web";
     // No same-origin: the page can run its scripts but can never reach Fawn itself.
     frame.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-modals allow-downloads");
-    frame.src = url;
-    bar.onclick = (e) => {
-      const a = (e.target as HTMLElement).dataset.a;
-      if (a === "reload") frame.src = url;
+    const load = () => {
+      // Many apps refuse to be shown inside another page; the frame would just stay blank.
+      void invoke<string | null>("frame_check", { url }).then((why) => {
+        if (my !== this.token) return;
+        if (!why) { frame.src = url; return; }
+        const n = document.createElement("div");
+        n.className = "web-refused";
+        const host = url.replace(/^https?:\/\//, "").split("/")[0];
+        n.innerHTML = `<b></b><p></p><div><button data-a="window" class="primary">Open in Window</button><button data-a="open">Open in Browser</button></div>`;
+        n.querySelector("b")!.textContent = `${host} does not allow being shown inside another app`;
+        n.querySelector("p")!.textContent = why === "x-frame-options"
+          ? "Its X-Frame-Options header says so. Open it in a Fawn window of its own instead: it works the same there, logins included."
+          : "Its Content-Security-Policy (frame-ancestors) says so. Open it in a Fawn window of its own instead: it works the same there, logins included.";
+        frame.replaceWith(n);
+      });
+    };
+    load();
+    this.body.onclick = (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
+      if (!a || this.path !== url) return;
+      if (a === "reload") { if (!frame.isConnected) this.showUrl(url); else { frame.src = "about:blank"; load(); } }
       if (a === "open") invoke("open_url", { url });
+      if (a === "window") invoke("open_web_window", { url }).catch((err) => this.msg(String(err)));
     };
     this.body.append(bar, frame);
   }
@@ -544,7 +563,7 @@ export class Preview {
     if (data.truncated) {
       const n = document.createElement("div");
       n.className = "note";
-      n.textContent = "Large file. Showing the first 2 MB.";
+      n.textContent = "Very large file. Showing the first 64 MB, read only.";
       this.body.appendChild(n);
     }
 
@@ -881,7 +900,7 @@ export class Preview {
   }
 
   private async code(text: string, name: string, my: number, line = 0, editable = false) {
-    const desc = LanguageDescription.matchFilename(languages, name);
+    const desc = LanguageDescription.matchFilename(languages, /\.(twb|tds)$/i.test(name) ? "x.xml" : name);
     const lang = desc ? await desc.load().catch(() => null) : null;
     const path = this.path ?? "";
     const own = editable && this.viewIsFile && path.startsWith("/");
@@ -923,6 +942,11 @@ export class Preview {
       void invoke<string | null>("git_head_text", { path }).then((head) => {
         if (this.cur?.path === path && this.view && x) this.view.dispatch({ effects: x.headEffect(head) });
       }).catch(() => {});
+    }
+    // Tableau workbooks and data sources: an outline of their fields and sheets above the XML.
+    if (this.viewIsFile && /\.(twb|tds)$/i.test(name)) {
+      const view = this.view;
+      void import("./twb").then((m) => { if (my === this.token && this.view === view) m.mountOutline(this.body, view, /\.tds$/i.test(name)); });
     }
     if (line > 0 && line <= this.view.state.doc.lines) {
       const l = this.view.state.doc.line(line);

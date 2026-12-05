@@ -15,6 +15,8 @@ mod quicklook;
 mod remote;
 mod search;
 mod replace;
+mod phonefs;
+mod web;
 mod secrets;
 mod servers;
 mod venv;
@@ -120,6 +122,10 @@ pub fn run() {
             pty::pty_info,
             fs::home_dir,
             fs::list_dir,
+            phonefs::phone_list,
+            phonefs::phone_read,
+            web::frame_check,
+            web::open_web_window,
             fs::read_text,
             fs::open_external,
             fs::reveal_in_finder,

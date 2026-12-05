@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
 import { Menu } from "@tauri-apps/api/menu";
 import { gist } from "./reply";
-import { openExternal } from "./util";
+import { openExternal, safeHtml } from "./util";
 import { plainText } from "./tabs";
 import { Tabs, Tab, Workspace, colorLines, pretty, yolo, setYolo, isAppShortcut, quotePath, tilde, basename, newTasks } from "./tabs";
 import { FileTree } from "./explorer";
@@ -17,7 +17,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { settings, update as updateSettings, onSettings, reset as resetSettings } from "./settings";
 import { createPanels } from "./panels";
-import { detectChoices, validChoice } from "./phonelib";
+import { detectChoices, validChoice, relTo, rankFiles } from "./phonelib";
 import { DONATE_URL } from "./links";
 import { AGENT, pickSession } from "./sessionpicker";
 import { ago } from "./sessionlib";
@@ -1227,7 +1227,8 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
   // Logged only once it has happened: a refused request is not reported as done.
   const what = describe(action, b, tab);
   const reply = (status: number, data: unknown) => {
-    if (status < 300 && what) logPhone(what);
+    // Reading a file is logged without a notification: browsing would ring for every file.
+    if (status < 300 && what) logPhone(what, action !== "file");
     return invoke("remote_respond", { id, status, body: JSON.stringify(data) });
   };
   // A request that was on its way when phone control turned off does nothing, and neither does
@@ -1258,6 +1259,30 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
     });
     return;
   }
+  // Reading files: only inside an open project, checked again in Rust (phonefs.rs).
+  if (action === "files" || action === "file" || action === "find") {
+    const ws = Number.isInteger(b.project) ? tabs.workspaces[b.project] : undefined;
+    if (!ws) return reply(404, { error: "That project is closed." });
+    const rel = typeof b.path === "string" && b.path.length < 4096 ? b.path : "";
+    void (async () => {
+      try {
+        if (action === "files") return reply(200, { entries: await invoke("phone_list", { root: ws.root, rel }) });
+        if (action === "find") {
+          const all = await invoke<string[]>("list_files", { root: ws.root });
+          const rels = all.map((p) => relTo(ws.root, p)).filter((p): p is string => !!p);
+          return reply(200, { files: rankFiles(rels, String(b.query ?? "").slice(0, 200)) });
+        }
+        const f = await invoke<{ kind: string; content?: string }>("phone_read", { root: ws.root, rel });
+        // Markdown is rendered here, sanitised, so the phone needs no libraries.
+        if (f.kind === "text" && /\.(md|markdown|mdx)$/i.test(rel) && !b.source) {
+          const { marked } = await import("marked");
+          return reply(200, { ...f, html: await safeHtml(await marked.parse(f.content ?? "")) });
+        }
+        reply(200, f);
+      } catch (e) { reply(400, { error: String(e) }); }
+    })();
+    return;
+  }
   if (!tab) return reply(404, { error: "That terminal is closed." });
   if (action === "tail") {
     const lines = colorLines(tab.term, 140);
@@ -1266,6 +1291,8 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
     return reply(200, {
       title: tabs.title(tab), project: tab.ws.name, kind: tabs.effectiveKind(tab), status: phoneStatus(tab), lines, prompt,
       queue: q ? { items: q.items.map((x) => x.text), done: q.done, running: q.running } : null,
+      project_index: tabs.workspaces.indexOf(tab.ws),
+      changed: (tab.lastRun?.files ?? []).map((p) => relTo(tab.ws.root, p)).filter((p) => p),
     });
   }
   if (action === "send" && typeof b.text === "string" && b.text.length <= 20000) {
@@ -1330,6 +1357,7 @@ const describe = (action: string, b: any, tab?: Tab) => {
     case "queue-add": return `Added tasks to the queue of ${where}`;
     case "queue-start": return `Started the queue of ${where}`;
     case "queue-pause": return `Paused the queue of ${where}`;
+    case "file": return `Read ${String(b.path ?? "").slice(0, 200)} in ${tabs.workspaces[b.project]?.name ?? "a project"}`;
     default: return "";
   }
 };
