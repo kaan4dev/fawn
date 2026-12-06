@@ -109,6 +109,10 @@
   .sheet li.done { color: var(--faint); text-decoration: line-through; }
   .sheet li.now { color: var(--text); font-weight: 600; }
   .sheet li.now::marker { color: var(--signal); }
+  .sheet .sch { padding: 8px 0; border-top: 1px solid var(--hair); }
+  .sheet .sch span { display: block; white-space: pre-wrap; }
+  .sheet .sch small { color: var(--faint); font-size: 13px; }
+  #qsched { margin-bottom: 12px; }
   .sheet textarea { width: 100%; min-height: 110px; margin-bottom: 10px; }
   .sheet .actions { display: flex; gap: 8px; }
   .sheet .actions button { flex: 1; height: 44px; border-radius: 12px; background: var(--raise); font-weight: 600; }
@@ -241,6 +245,7 @@
   <h3>Task queue</h3>
   <p class="hint">Each task is sent when the agent finishes the previous one. Separate tasks with an empty line.</p>
   <ol id="qlist"></ol>
+  <div id="qsched"></div>
   <textarea id="qtext" placeholder="Run the dry run and fix what it reports&#10;&#10;Update history.md with what changed"></textarea>
   <div class="actions"><button id="qadd">Add</button><button id="qgo" class="primary">Start</button></div>
 </div></div>
@@ -505,6 +510,7 @@
       } else if (jump) pre.scrollTop = pre.scrollHeight;
       drawAsk(d.prompt);
       lastQueue = d.queue;
+      lastSchedule = d.schedule;
       const n = d.queue && d.queue.items.length ? `${Math.min(d.queue.done, d.queue.items.length)}/${d.queue.items.length}` : "";
       $("qbtn").querySelector(".n")?.remove();
       if (n) $("qbtn").appendChild(el("span", "n", n));
@@ -545,10 +551,13 @@
   }
 
   // --- task queue ---
-  let lastQueue = null;
+  let lastQueue = null, lastSchedule = null;
   function drawQueue() {
     const q = lastQueue;
     $("qlist").replaceChildren(...(q ? q.items : []).map((t, i) => el("li", i < q.done ? "done" : i === q.done && q.running ? "now" : "", t)));
+    // Scheduled tasks (set on the Mac): when each goes out.
+    const sc = lastSchedule || [];
+    $("qsched").replaceChildren(...(sc.length ? [el("p", "hint", "Scheduled"), ...sc.map((x) => { const r = el("div", "sch"); r.append(el("span", "", x.text), el("small", "", x.when)); return r; })] : []));
     const go = $("qgo");
     go.textContent = q && q.running ? "Pause" : q && q.done ? "Resume" : "Start";
     go.style.display = q && q.done < q.items.length ? "" : "none";

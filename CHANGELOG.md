@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scheduled tasks: in the task queue, the clock next to Add sends a task at a time you choose: once, every day, every weekday or every week. At that time it joins the queue as the next task and goes out as soon as the agent is free; a paused queue pauses again after it. If the Mac was asleep or Fawn closed for more than an hour past the time, or the agent is not running, it waits in the queue and you are told. Scheduled tasks are listed in the queue (Send Now, remove) and on the phone.
 - Phone: a line drawn across the terminal (Claude's input box) is one line the width of the phone, no longer several lines of dashes.
 
 ## 0.14.0

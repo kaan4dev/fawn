@@ -805,3 +805,19 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .twb-item.full .twb-formula { display: block; -webkit-line-clamp: unset; }
 .twb-more, .twb-empty { color: var(--faint); font-size: 11px; padding: 6px 8px 6px 24px; }
 @media (prefers-reduced-motion: reduce) { .twb-toggle .ic, .twb-ghead .ic { transition: none; } }
+
+/* ---------- scheduled tasks (task queue) ---------- */
+.queue .qclock { align-self: flex-end; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--faint); }
+.queue .qclock:hover { color: var(--text); background: var(--select); }
+.queue .qclock.on { color: var(--text); background: rgba(255,255,255,.08); }
+.queue .qwhen { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 22px 8px; font-size: 12px; color: var(--muted); }
+.queue .qwhen.hidden { display: none; }
+.queue .qwhen input, .queue .qwhen select { font: 12px var(--sans); color: var(--text); background: var(--ink); border: 0; border-radius: 6px; padding: 4px 7px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); outline: none; color-scheme: dark; }
+.queue .qwhen input:focus, .queue .qwhen select:focus { box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+.queue .qwhennote { color: var(--faint); }
+.queue .qsched { margin-top: 18px; }
+.queue .qsched:empty { display: none; }
+.queue .qsched h4 { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.queue .qsched .qnum { color: var(--muted); }
+.queue .qsched .pbtn.small { flex: none; font-size: 11px; padding: 2px 8px; margin-top: 1px; visibility: hidden; }
+.queue .qsched li:hover .pbtn.small { visibility: visible; }

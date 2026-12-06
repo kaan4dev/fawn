@@ -10,6 +10,7 @@ import { settings } from "./settings";
 import { icon } from "./icons";
 import { acceptFiles } from "./attachfield";
 import { parsePrompts, fillPrompt, promptVars, openTasks } from "./promptlib";
+import { firstAt, nextAt, describe as describeWhen, type Repeat } from "./schedulelib";
 
 interface Deps {
   tabs: Tabs;
@@ -465,7 +466,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     main.appendChild(r);
   }
   function taskTimes(x: Task): string {
-    const parts = [x.added ? `Added ${when(x.added)}` : "Added before dates were kept"];
+    const parts = [x.scheduled ? `Scheduled for ${when(x.scheduled)}` : x.added ? `Added ${when(x.added)}` : "Added before dates were kept"];
     if (x.finished) parts.push(`finished ${when(x.finished)}${x.sent ? ` after ${span(x.finished - x.sent)}` : ""}`);
     else if (x.sent) parts.push(`sent ${when(x.sent)}`);
     return parts.join(", ");
@@ -482,12 +483,61 @@ Write tests for {{what}}. Use the test setup the project already has and run the
       input.placeholder = "Describe the next task. Paste or drop images and files to include them.";
       input.setAttribute("aria-label", "New task");
       const addBtn = button("Add", () => addTask(), "primary");
-      composer.append(input, addBtn);
-      const keys = el("p", "qkeys", "Enter adds the task. ⇧Enter starts a new line.");
-      const addTask = () => {
+      // A time for the task: it then goes out by itself at that time.
+      const clock = el("button", "qclock");
+      clock.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.6"/></svg>`;
+      clock.title = "Send at a time";
+      clock.setAttribute("aria-label", "Send at a time");
+      composer.append(input, clock, addBtn);
+      const whenRow = el("div", "qwhen hidden");
+      const date = el("input") as HTMLInputElement; date.type = "date";
+      const time = el("input") as HTMLInputElement; time.type = "time";
+      const repeat = el("select") as HTMLSelectElement;
+      for (const [v, l] of [["once", "Once"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"]]) repeat.appendChild(Object.assign(el("option", "", l), { value: v }));
+      const whenNote = el("span", "qwhennote");
+      whenRow.append(el("span", "qwhenlabel", "Send at"), date, time, repeat, whenNote);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const picked = () => { const [y, m, dd] = date.value.split("-").map(Number); const [h, mi] = time.value.split(":").map(Number); return new Date(y, m - 1, dd, h, mi).getTime(); };
+      const syncWhen = () => {
+        const at = picked();
+        whenNote.textContent = Number.isFinite(at) ? describeWhen({ at: firstAt(at, repeat.value as Repeat), repeat: repeat.value as Repeat }) : "";
+      };
+      [date, time, repeat].forEach((x) => x.addEventListener("input", syncWhen));
+      const scheduling = () => !whenRow.classList.contains("hidden");
+      clock.onclick = () => {
+        const on = !scheduling();
+        whenRow.classList.toggle("hidden", !on);
+        clock.classList.toggle("on", on);
+        addBtn.textContent = on ? "Schedule" : "Add";
+        if (on && !date.value) {
+          // Next 09:00: today if it is still ahead, otherwise tomorrow.
+          const d = new Date();
+          if (d.getHours() >= 9) d.setDate(d.getDate() + 1);
+          date.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          time.value = "09:00";
+        }
+        syncWhen();
+        input.focus();
+      };
+      const keys = el("p", "qkeys", "Enter adds the task. ⇧Enter starts a new line. The clock sends it at a time you choose.");
+      const addTask = async () => {
         const text = input.value.trim();
         if (!text) return;
-        if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(...newTasks([text]));
+        if (scheduling()) {
+          const rep = repeat.value as Repeat;
+          let at = picked();
+          if (!Number.isFinite(at)) { void message("Choose a date and a time.", { title: "Schedule task", kind: "warning" }); return; }
+          at = firstAt(at, rep);
+          if (at <= Date.now()) {
+            if (rep === "once") { void message("That time has already passed. Choose a later one.", { title: "Schedule task", kind: "warning" }); return; }
+            at = nextAt(at, rep, Date.now())!;
+          }
+          // Never typed into anything but the agent it was meant for.
+          const now = tabs.effectiveKind(t);
+          const kind = now !== "shell" ? now : t.launched ?? "shell";
+          t.schedule.push({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text, at, repeat: rep, kind, added: Date.now() });
+          t.schedule.sort((a, b) => a.at - b.at);
+        } else if (t.queue && t.queue.done < t.queue.items.length) t.queue.items.push(...newTasks([text]));
         else t.queue = { items: newTasks([text]), done: 0, running: false };
         input.value = "";
         tabs.save(); draw(); input.focus();
@@ -499,7 +549,37 @@ Write tests for {{what}}. Use the test setup the project already has and run the
       acceptFiles(input);
 
       const body = el("div", "qbody");
-      host.append(body, composer, keys);
+      host.append(body, whenRow, composer, keys);
+
+      /** Tasks waiting for their time, soonest first. */
+      const scheduleBox = () => {
+        const box = el("div", "qsched");
+        if (!t.schedule.length) return box;
+        box.appendChild(el("h4", "", "Scheduled"));
+        const list = el("ol", "qlist");
+        for (const s of t.schedule) {
+          const li = el("li", "next");
+          const num = el("span", "qnum");
+          num.innerHTML = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.6"/></svg>`;
+          const main = el("div", "qmain");
+          const agent = s.kind === "claude" ? "Claude" : s.kind === "codex" ? "Codex" : "the terminal";
+          main.append(el("span", "qtext", s.text), el("span", "qtime", `${describeWhen(s)}. Goes to ${agent}; Fawn must be open and the Mac awake.`));
+          const now = button("Send Now", () => {
+            if (s.repeat === "once") t.schedule = t.schedule.filter((x) => x !== s);
+            tabs.enqueueScheduled(t, s, true);
+            draw();
+          }, "quiet small");
+          now.title = "Put it in the queue and send it now; a repeating task keeps its next time";
+          const rm = el("button", "qrm");
+          rm.title = s.repeat === "once" ? "Remove this scheduled task" : "Stop repeating and remove";
+          rm.innerHTML = icon("close", 12);
+          rm.onclick = () => { t.schedule = t.schedule.filter((x) => x !== s); tabs.save(); draw(); };
+          li.append(num, main, now, rm);
+          list.appendChild(li);
+        }
+        box.appendChild(list);
+        return box;
+      };
 
       const draw = () => {
         const q = t.queue;
@@ -531,7 +611,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
             el("p", "qlead", "Line up work for this agent."),
             el("p", "odim", "Add tasks below and press Start. Fawn types the first into this terminal, waits until Claude or Codex records that it has finished (a question for you, or a long command, is not finished), then types the next. Drag tasks that are still waiting to change their order."),
           );
-          body.append(empty, historyBox);
+          body.append(scheduleBox(), empty, historyBox);
           return;
         }
         if (total) {
@@ -569,6 +649,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
           list.appendChild(li);
         });
         body.appendChild(list);
+        body.appendChild(scheduleBox());
         body.appendChild(historyBox);
       };
 

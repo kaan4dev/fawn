@@ -17,6 +17,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { settings, update as updateSettings, onSettings, reset as resetSettings } from "./settings";
 import { createPanels } from "./panels";
+import { describe as describeWhen } from "./schedulelib";
 import { detectChoices, validChoice, relTo, rankFiles } from "./phonelib";
 import { DONATE_URL } from "./links";
 import { AGENT, pickSession } from "./sessionpicker";
@@ -1189,6 +1190,16 @@ tabs.onAsking = (t, q) => {
 };
 // A queue tells you once, when its last task is done (each step is visible in the sidebar),
 // and whenever a task ended on a question (the queue goes on; the question stays in the list).
+tabs.onScheduled = (t, s, why) => {
+  const short = s.text.length > 80 ? s.text.slice(0, 79) + "…" : s.text;
+  const agent = s.kind === "codex" ? "Codex" : s.kind === "claude" ? "Claude" : "the terminal";
+  // Sent on time: a notification only, quiet when you are looking at it.
+  if (!why) return tell(t, `Scheduled task sent to ${tabs.title(t)}`, ` ${short}`);
+  const reason = why === "late" ? "Its time passed while the Mac was asleep or Fawn was closed." : `${agent} was not running in this terminal.`;
+  // Not sent: always say so, even when Fawn is in front.
+  if (canNotify && settings.notifications) sendNotification({ title: `Scheduled task not sent`, body: `${t.ws.name}: ${short} ${reason} It is waiting in the task queue.` });
+  if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: a scheduled task in ${t.ws.name} was not sent. ${reason} It is waiting in the task queue.` }).catch(() => {});
+};
 tabs.onQueueStep = (t, queueDone, task) => {
   if (task.asked) {
     const next = queueDone ? "" : " The queue went on to the next task.";
@@ -1292,6 +1303,7 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
       title: tabs.title(tab), project: tab.ws.name, kind: tabs.effectiveKind(tab), status: phoneStatus(tab), lines, prompt,
       queue: q ? { items: q.items.map((x) => x.text), done: q.done, running: q.running } : null,
       project_index: tabs.workspaces.indexOf(tab.ws),
+      schedule: tab.schedule.map((x) => ({ text: x.text, when: describeWhen(x) })),
       changed: (tab.lastRun?.files ?? []).map((p) => relTo(tab.ws.root, p)).filter((p) => p),
     });
   }

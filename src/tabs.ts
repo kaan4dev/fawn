@@ -10,6 +10,7 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { findPaths } from "./pathlib";
 import { questionOf, screenAsk } from "./reply";
+import { due, nextAt, type Scheduled } from "./schedulelib";
 
 export type Kind = "shell" | "claude" | "codex";
 
@@ -19,6 +20,8 @@ export interface Task {
   text: string; added: number; sent?: number; finished?: number;
   /** The agent's final message, and the question it ended on (if any). */
   result?: string; asked?: string;
+  /** Put in the queue by a schedule: the time it was meant for. */
+  scheduled?: number;
 }
 /**
  * Text that is typed into a terminal as a prompt must not carry control characters: an ESC
@@ -37,6 +40,8 @@ export interface Queue {
   sentAt?: number;
   /** Started from the phone: paused when phone control turns off. */
   fromPhone?: boolean;
+  /** A scheduled task started a paused queue: pause again once `done` reaches this, so the other tasks still wait for you. */
+  pauseAt?: number;
 }
 
 export interface Workspace {
@@ -99,6 +104,8 @@ export interface Tab {
   askFrom: "" | "screen" | "reply";
   /** Prompts sent one after another, each when the agent finishes the previous one. */
   queue: Queue | null;
+  /** Tasks with a time: each joins the queue and goes out when its time comes. */
+  schedule: Scheduled[];
   previewPath: string | null;
   /** Name the user gave the tab; null means "derive it". */
   name: string | null;
@@ -106,7 +113,7 @@ export interface Tab {
 
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
 
-interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null }
+interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[] }
 interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[] }[] }
 
 const THEME = {
@@ -350,6 +357,7 @@ export class Tabs {
             const items = (st.queue.items as (Task | string)[]).map((x) => typeof x === "string" ? { text: x, added: 0 } : x);
             t.queue = { ...st.queue, items, running: false }; // never auto-resume a queue
           }
+          t.schedule = Array.isArray(st.schedule) ? st.schedule.filter((x) => x && typeof x.text === "string" && Number.isFinite(x.at)) : [];
         }
         // Put the saved "last used" tab of each project back in front of its MRU.
         const order = this.wsTabs(ws);
@@ -481,7 +489,7 @@ export class Tabs {
     const tab: Tab = {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
-      launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null,
+      launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null, schedule: [],
       previewPath: null, name: null,
     };
 
@@ -694,11 +702,58 @@ export class Tabs {
       q.sentAt = undefined;
       const finished = q.done >= q.items.length;
       if (finished) q.running = false;
+      if (q.pauseAt !== undefined && q.done >= q.pauseAt) { q.running = false; q.pauseAt = undefined; }
       this.save();
       this.onChange();
       this.onQueueStep(t, finished, task);
     } finally { this.queueBusy.delete(t); }
   }
+  /**
+   * Scheduled tasks whose time has come join the queue as the next task and the queue starts.
+   * A queue that was paused pauses again after it, so other waiting tasks still wait for you.
+   * Missed by more than an hour (Mac asleep, Fawn closed), or the agent is not running: the task
+   * waits in the queue for you instead, and you are told. Returns true when anything changed.
+   */
+  private runSchedules(): boolean {
+    const now = Date.now();
+    let changed = false;
+    for (const t of this.tabs) {
+      if (!t.schedule.length) continue;
+      for (const s of [...t.schedule]) {
+        const when = due(s, now);
+        if (when === "wait") continue;
+        changed = true;
+        const meant = s.at;
+        const next = nextAt(s.at, s.repeat, now);
+        if (next === null) t.schedule = t.schedule.filter((x) => x !== s);
+        else s.at = next;
+        const why = when === "missed" ? "late" : this.effectiveKind(t) !== s.kind ? "not-running" : "";
+        this.enqueueScheduled(t, s, !why, meant);
+        this.onScheduled(t, s, why);
+      }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+  /** Put a scheduled task in the queue as the next task; with `start`, send it (a paused queue pauses again after it). */
+  enqueueScheduled(t: Tab, s: Scheduled, start: boolean, meant = Date.now()) {
+    const task: Task = { text: plainText(s.text), added: Date.now(), scheduled: meant };
+    const q = t.queue;
+    if (!q || q.done >= q.items.length) {
+      if (q) q.items.push(task); else t.queue = { items: [task], done: 0, running: false };
+    } else q.items.splice(q.done + (q.sentAt !== undefined ? 1 : 0), 0, task);
+    const queue = t.queue!;
+    if (start && !queue.running) {
+      const at = queue.items.indexOf(task);
+      if (at < queue.items.length - 1) queue.pauseAt = at + 1;
+      this.startQueue(t);
+    }
+    this.save();
+    this.onChange();
+  }
+  /** A scheduled task went into the queue: `why` is "" when it is on its way, else why it waits for you. */
+  onScheduled: (t: Tab, s: Scheduled, why: "" | "late" | "not-running") => void = () => {};
+
   /** A queued task finished (and the next one will go out), or the whole queue did. */
   onQueueStep: (t: Tab, queueDone: boolean, task: Task) => void = () => {};
 
@@ -1135,6 +1190,7 @@ export class Tabs {
         t.burstStart = 0;
       }
     }
+    if (this.runSchedules()) changed = true;
     for (const t of this.tabs) if (t.queue?.running) void this.stepQueue(t);
     this.scanMenus(); // cheap: the last rows of each agent's screen
     if (changed) this.save();
@@ -1156,7 +1212,7 @@ export class Tabs {
         return {
           name: ws.name, root: ws.root,
           active: Math.max(0, list.indexOf(ws.mru[0])),
-          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue })),
+          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue, schedule: t.schedule })),
           expanded: [...ws.expanded],
           commands: ws.commands,
           connections: ws.connections,
