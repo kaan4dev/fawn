@@ -39,6 +39,10 @@ export interface Settings {
   autoVenv: boolean;
   /** Per .venv path: whether it may be activated in new terminals (asked once per environment). */
   venvTrust: Record<string, boolean>;
+  /** Run the project's formatter (ruff, black, Prettier) when you save, if the project configures one. */
+  formatOnSave: boolean;
+  /** Per formatter program: whether Fawn may run it (asked once; it is the project's own code). */
+  formatTrust: Record<string, boolean>;
   /** Seconds since the epoch until which Fawn keeps the Mac awake (0: off); survives a restart. */
   awakeUntil: number;
   /** Files that a terminal program `open`s (an agent showing you its work) appear in the preview. */
@@ -74,6 +78,8 @@ const DEFAULTS: Settings = {
   remoteUntil: 0,
   autoVenv: true,
   venvTrust: {},
+  formatOnSave: true,
+  formatTrust: {},
   catchOpen: true,
   plainClickFiles: false,
   awakeUntil: 0,

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+The editor grows into a light code editor, without more on screen:
+- Edit with Claude: select code and press ⌘K (or Edit in the selection bar), say what to change. Claude rewrites just that part (it gets the file for context but no tools), and the change shows inline, old in red and new in green, with Keep and Undo for each part or all at once. Nothing is saved until ⌘S.
+- Run This File (⌘R, or ▶ in the preview bar): Python (with the project's .venv), shell, Node, Ruby and Swift files run in a free terminal of the project; SQL files open in the data panel. A failure there gets the Ask Claude bar.
+- File history: Fawn keeps earlier versions of a file when it first opens, before and after you save, and when Claude or Codex changes it (30 days, 40 versions per file). Show File History (⌘K or right-click a preview tab) lists them with a diff against now, Restore and Copy.
+- Code folding (chevrons appear when you point at the gutter), faint indent guides, completion from the language and the words in the file, a quiet matching-bracket highlight, and a one-line header that names the function or class you are scrolled into (click it to go there).
+- Go to Symbol (⌘⇧O): the file's functions, classes, methods, Markdown headings, SQL tables, views and CTEs.
+- Format on save with the project's own ruff, black or Prettier, only when the project configures one, and only after you allow that formatter once.
 - When a command fails in a terminal (zsh), a bar at the top of the terminal says which one and offers Ask Claude: it types the command, the folder, the exit status and the output into Claude (starting Claude in the project if needed), without Enter, so you add what you want. Not for commands whose non-zero exit is an answer (grep, diff, test), for ⌃C, or for programs you leave yourself (vim, ssh, a bare python). Also in ⌘K.
 
 ## 0.15.0

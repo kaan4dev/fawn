@@ -831,13 +831,38 @@ export class Preview {
     const doc = view.state.doc;
     await snap(c.path, "before");
     await writeOwn(c.path, new TextEncoder().encode(doc.toString()));
-    void snap(c.path, "saved");
+    void snap(c.path, "saved").then(() => this.formatSaved(c, view));
     if (c.comparing) await this.endCompare(doc.toString());
     c.disk = doc;
     c.conflict = false;
     this.body.querySelector(".conflict-bar")?.remove();
     this.updateDirty();
     return true;
+  }
+
+  /** Run the project's formatter (if any, and allowed) on the saved file; returns its name. Set by the app. */
+  formatter: (path: string) => Promise<string | null> = async () => null;
+  /** After a save: format the file and take the result into the editor, keeping your place and undo. */
+  private async formatSaved(c: Current, view: EditorView) {
+    if (this.cur !== c || this.view !== view) return;
+    // Our own write: the change on disk must not look like someone else's.
+    dispatchEvent(new CustomEvent("fawn:writing", { detail: c.path }));
+    try {
+      if (!(await this.formatter(c.path))) return;
+      const data = await invoke<FileContent>("read_text", { path: c.path }).catch(() => null);
+      if (this.cur !== c || this.view !== view || !data || data.kind !== "text" || data.truncated) return;
+      // You typed on meanwhile: leave your text alone (the file on disk is formatted).
+      if (!view.state.doc.eq(c.disk)) return;
+      const now = view.state.doc.toString(), next = data.content;
+      if (next !== now) {
+        let a = 0, b = 0;
+        while (a < now.length && a < next.length && now[a] === next[a]) a++;
+        while (b < now.length - a && b < next.length - a && now[now.length - 1 - b] === next[next.length - 1 - b]) b++;
+        view.dispatch({ changes: { from: a, to: now.length - b, insert: next.slice(a, next.length - b) }, userEvent: "input.format" });
+      }
+      c.disk = view.state.doc;
+      this.updateDirty();
+    } finally { dispatchEvent(new CustomEvent("fawn:wrote", { detail: c.path })); }
   }
 
   /** The file changed on disk while you have unsaved edits: offer the three ways out. */

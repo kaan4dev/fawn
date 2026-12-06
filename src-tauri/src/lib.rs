@@ -19,6 +19,7 @@ mod phonefs;
 mod web;
 mod claude;
 mod history;
+mod format;
 mod secrets;
 mod servers;
 mod venv;
@@ -134,6 +135,8 @@ pub fn run() {
             history::history_snapshot,
             history::history_list,
             history::history_read,
+            format::format_file,
+            format::format_which,
             fs::read_text,
             fs::open_external,
             fs::reveal_in_finder,

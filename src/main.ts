@@ -39,6 +39,7 @@ const loadPreview = () => (previewLoading ??= import("./preview").then((m) => {
   previewMod.onDirty = () => { pvSig = ""; renderPvTabs(); };
   previewMod.whoChanged = whoChanged;
   previewMod.rootOf = (p) => (tabs.workspaces.find((w) => p.startsWith(w.root + "/")) ?? tabs.activeWs).root;
+  previewMod.formatter = formatOnSave;
   previewMod.onHead = (p) => $("pv-run").classList.toggle("hidden", !runnable(p));
   previewMod.onSendSelection = () => sendSelection();
   previewMod.agentName = () => { const t = agentFor(tabs.activeWs); return t ? AGENT[tabs.effectiveKind(t) as "claude" | "codex"] : ""; };
@@ -974,6 +975,27 @@ addEventListener("keyup", (e) => { if (e.key === "Control") tabs.endCycle(); });
 addEventListener("blur", () => tabs.endCycle());
 
 
+// ---------- format on save ----------
+/**
+ * The project's formatter, if it configures one. It is the project's own program (from its
+ * .venv or node_modules), so Fawn asks once before running it.
+ */
+async function formatOnSave(path: string): Promise<string | null> {
+  if (!settings.formatOnSave) return null;
+  const root = (tabs.workspaces.find((w) => path.startsWith(w.root + "/")) ?? tabs.activeWs).root;
+  const which = await invoke<[string, string] | null>("format_which", { root, path }).catch(() => null);
+  if (!which) return null;
+  const [name, bin] = which;
+  let ok = settings.formatTrust[bin];
+  if (ok === undefined) {
+    ok = await ask(`This project formats its files with ${name}:\n\n${tilde(bin)}\n\nFormat files with it when you save them in Fawn? It runs that program on the file you saved.`, { title: `Format with ${name} on save?`, okLabel: "Format on Save", cancelLabel: "Don’t Format" });
+    updateSettings({ formatTrust: { ...settings.formatTrust, [bin]: ok } });
+  }
+  if (!ok) return null;
+  try { return await invoke<string | null>("format_file", { root, path }); }
+  catch (e) { toast(`Saved, but not formatted. ${e}`, "error"); return null; }
+}
+
 // ---------- go to a symbol in the file (⌘⇧O) ----------
 async function goToSymbol() {
   const syms = await previewMod?.fileSymbols();
@@ -1148,6 +1170,7 @@ const TOGGLES: [keyof Settings, string, string][] = [
   ["catchOpen", "Show Files Agents Open in the Preview", "önizleme"],
   ["plainClickFiles", "Open File Links with a Plain Click", "tıkla link"],
   ["dataPanel", "Data Panel (SQL)", "veri"],
+  ["formatOnSave", "Format on Save (ruff, black, Prettier)", "biçimlendir format prettier"],
 ];
 function settingCommands(): Cmd[] {
   const list: Cmd[] = TOGGLES.map(([k, name, also]) => {
