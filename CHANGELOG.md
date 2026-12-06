@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 ⌘K does much more:
 - Recently used commands come first; typing also finds files the agent just changed and files you opened lately. Commands also answer to other words, some Turkish ("dal", "kaydet", "uyanık").
