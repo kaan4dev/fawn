@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 The editor grows into a light code editor, without more on screen:
 - Edit with Claude: select code and press ⌘K (or Edit in the selection bar), say what to change. Claude rewrites just that part (it gets the file for context but no tools), and the change shows inline, old in red and new in green, with Keep and Undo for each part or all at once. Nothing is saved until ⌘S.
