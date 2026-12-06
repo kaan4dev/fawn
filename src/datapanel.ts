@@ -29,6 +29,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""):
 }
 const stem = (p: string) => (p.split("/").pop() ?? p).replace(/\.[^.]+$/, "");
 
+/** A .sql file run from the preview (⌘R): its text, once. */
+function takeSqlStart(): string {
+  const v = localStorage.getItem("fawn-sql-start") || "";
+  localStorage.removeItem("fawn-sql-start");
+  return v.trim() ? v : "";
+}
+
 export function buildDataPanel(host: HTMLElement, ws: Workspace, tabs: Tabs, openFile: (p: string) => void, start?: string) {
   host.classList.add("datap");
   const lastSql = (key: string) => localStorage.getItem(`fawn.sql.${ws.root}.${key}`) ?? "";
@@ -92,7 +99,7 @@ export function buildDataPanel(host: HTMLElement, ws: Workspace, tabs: Tabs, ope
   const editor = new EditorView({
     parent: editorHost,
     state: EditorState.create({
-      doc: lastSql("files") || (start ? `select *\nfrom ${stem(start).toLowerCase().replace(/[^a-z0-9]/g, "_")}\nlimit 100` : "select 1"),
+      doc: takeSqlStart() || lastSql("files") || (start ? `select *\nfrom ${stem(start).toLowerCase().replace(/[^a-z0-9]/g, "_")}\nlimit 100` : "select 1"),
       extensions: [
         lineNumbers(), highlightSpecialChars(), drawSelection(), history(), sqlLang(), syntaxHighlighting(defaultHighlightStyle),
         keymap.of([{ key: "Mod-Enter", preventDefault: true, run: () => { void runQuery(); return true; } }, ...defaultKeymap, ...historyKeymap]),

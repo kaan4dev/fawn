@@ -5,7 +5,7 @@
  */
 import { StateField, StateEffect, RangeSet, RangeSetBuilder, Text, type Extension } from "@codemirror/state";
 import { gutter, GutterMarker, ViewPlugin, EditorView, type ViewUpdate } from "@codemirror/view";
-import { Chunk, unifiedMergeView } from "@codemirror/merge";
+import { Chunk, unifiedMergeView, getChunks } from "@codemirror/merge";
 
 type Kind = "add" | "mod" | "del";
 class ChangeMark extends GutterMarker {
@@ -101,6 +101,38 @@ export function compareView(disk: string, theirs: string): Extension {
         const b = document.createElement("button");
         b.className = "cm-merge-" + type;
         b.textContent = type === "accept" ? "Keep Mine" : `Use ${theirs}`;
+        b.onmousedown = action;
+        return b;
+      },
+    }),
+    EditorView.theme({
+      ".cm-changedLine": { backgroundColor: "rgba(127, 174, 111, 0.12) !important" },
+      ".cm-changedText": { background: "rgba(127, 174, 111, 0.3) !important" },
+      ".cm-deletedChunk": { backgroundColor: "rgba(208, 122, 114, 0.12)", paddingLeft: "6px" },
+      ".cm-deletedChunk .cm-deletedText": { background: "rgba(208, 122, 114, 0.3)" },
+      ".cm-chunkButtons": { display: "flex", gap: "6px", padding: "2px 0" },
+      ".cm-chunkButtons button": { font: "500 11px -apple-system, sans-serif", padding: "2px 8px", borderRadius: "5px", border: "none", cursor: "pointer", backgroundColor: "#2b2c31", color: "#e3e0db" },
+      ".cm-chunkButtons button:hover": { backgroundColor: "#3a3b41" },
+    }),
+  ];
+}
+
+/**
+ * What Claude changed, in the editor: the old lines in red above the new ones in green, with
+ * Keep and Undo for each change. `original` is the whole text before the edit.
+ */
+export function reviewView(original: string, onResolved: () => void): Extension {
+  return [
+    // Every change kept or undone: the review is over.
+    EditorView.updateListener.of((u) => { if (u.docChanged && getChunks(u.state)?.chunks.length === 0) setTimeout(onResolved, 0); }),
+    unifiedMergeView({
+      original,
+      gutter: false,
+      syntaxHighlightDeletions: true,
+      mergeControls: (type, action) => {
+        const b = document.createElement("button");
+        b.className = "cm-merge-" + type;
+        b.textContent = type === "accept" ? "Keep" : "Undo";
         b.onmousedown = action;
         return b;
       },

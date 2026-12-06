@@ -165,11 +165,13 @@ export class Preview {
     this.nameEl.title = "";
     this.actionBtns.forEach((b) => b.classList.add("hidden"));
     this.modeSeg.classList.add("hidden");
+    this.onHead(null);
   }
 
   private reset() {
     this.stash();
     this.viewIsFile = false;
+    this.reviewing = false;
     this.view?.destroy();
     this.view = null;
     this.body.onclick = null;
@@ -190,7 +192,10 @@ export class Preview {
     this.nameEl.classList.remove("none");
     this.actionBtns.forEach((b) => b.classList.toggle("hidden", !actions));
     this.modeSeg.classList.add("hidden");
+    this.onHead(actions ? this.path : null);
   }
+  /** The title bar now shows `path` (null: not a file). The app shows or hides its Run button. */
+  onHead: (path: string | null) => void = () => {};
 
   /** A panel built by someone else (overview, git review, secrets…), shown like any preview. */
   async showCustom(key: string, title: string, tip: string, build: (host: HTMLElement, alive: () => boolean) => void | Promise<void>) {
@@ -456,6 +461,7 @@ export class Preview {
     this.nameEl.title = path;
     this.nameEl.classList.remove("none");
     this.actionBtns.forEach((b) => b.classList.remove("hidden"));
+    this.onHead(path);
     // Segments: File (or Rendered/Source for Markdown) and Changes when git sees an edit.
     const segs: [string, string][] = MD.test(name) ? [["default", "Rendered"], ["source", "Source"]] : [["default", "File"]];
     if (changed) segs.push(["changes", "Changes"]);
@@ -889,6 +895,55 @@ export class Preview {
     this.updateDirty();
   }
 
+  /** The project folder a file belongs to (set by the app), for Claude's context. */
+  rootOf: (path: string) => string = (p) => p.slice(0, p.lastIndexOf("/"));
+
+  /** ⌘K in the editor with text selected means Edit with Claude. */
+  canInlineEdit(): boolean {
+    const v = this.view;
+    return !!v && !!this.cur && this.viewIsFile && v.hasFocus && !v.state.readOnly && !this.cur.comparing && !this.reviewing && !v.state.selection.main.empty;
+  }
+  private reviewing = false;
+  async inlineEdit() {
+    const c = this.cur, view = this.view;
+    if (!c || !view || view.state.readOnly || c.comparing || this.reviewing) return;
+    const [m, x] = await Promise.all([import("./inlineedit"), import("./editorx")]);
+    if (this.cur !== c || this.view !== view) return;
+    const root = this.rootOf(c.path);
+    m.openEditBox({
+      view, body: this.body, agent: "Claude", cwd: root,
+      rel: c.path.startsWith(root + "/") ? c.path.slice(root.length + 1) : c.name,
+      run: (prompt) => invoke<string>("claude_edit", { cwd: root, prompt }),
+      cancel: () => void invoke("claude_edit_cancel"),
+      review: (original) => {
+        if (this.cur !== c || this.view !== view) return;
+        this.reviewing = true;
+        const end = () => {
+          if (!this.reviewing || this.view !== view) return;
+          this.reviewing = false;
+          view.dispatch({ effects: [this.cmp.reconfigure([]), this.marks.reconfigure(x.changeMarks())] });
+          this.body.querySelector(".review-bar")?.remove();
+          void invoke<string | null>("git_head_text", { path: c.path }).then((head) => { if (this.view === view) view.dispatch({ effects: x.headEffect(head) }); }).catch(() => {});
+          view.focus();
+        };
+        view.dispatch({ effects: [this.cmp.reconfigure(x.reviewView(original, end)), this.marks.reconfigure([])] });
+        const bar = document.createElement("div");
+        bar.className = "conflict-bar review-bar";
+        const text = document.createElement("span");
+        text.textContent = "Claude's change: red is what was there, green is new. Keep or undo each part, or all at once. Nothing is saved until ⌘S.";
+        const undo = document.createElement("button");
+        undo.textContent = "Undo All";
+        undo.onclick = () => { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: original }, userEvent: "input.ai" }); end(); };
+        const keep = document.createElement("button");
+        keep.textContent = "Keep All";
+        keep.className = "primary";
+        keep.onclick = end;
+        bar.append(text, undo, keep);
+        this.body.prepend(bar);
+      },
+    });
+  }
+
   /** The selected lines of the file on screen, for handing to an agent. */
   selection(): { path: string; from: number; to: number; text: string } | null {
     if (!this.view || !this.viewIsFile || !this.path?.startsWith("/")) return null;
@@ -913,7 +968,7 @@ export class Preview {
       doc: text,
       extensions: [
         // The format bar goes first so its ⌘B / ⌘I win over the default keys.
-        ...(fb ? [fb.formatBar({ kind, agent: () => this.agentName(), ask: () => this.onSendSelection(), toMarkdown: (cmd) => void this.toMarkdown(cmd) })] : []),
+        ...(fb ? [fb.formatBar({ kind, agent: () => this.agentName(), ask: () => this.onSendSelection(), toMarkdown: (cmd) => void this.toMarkdown(cmd), edit: kind === "txt" ? undefined : () => void this.inlineEdit() })] : []),
         lineNumbers(), this.marks.of(x ? x.changeMarks() : []), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
         search({ top: true }), keymap.of([{ key: "Ctrl-g", preventDefault: true, run: gotoLine }, ...searchKeymap]),
         EditorState.allowMultipleSelections.of(true),

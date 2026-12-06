@@ -838,3 +838,13 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .cmd-failed .x:hover { color: var(--text); background: var(--select); }
 @keyframes cmdfail-in { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .cmd-failed { animation: none; } }
+
+/* ---------- Edit with Claude (⌘K in the editor) ---------- */
+.ai-edit { position: absolute; left: 56px; right: 24px; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-radius: 10px; background: #26272c; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 12px 32px rgba(0,0,0,.45); }
+.ai-edit input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: 13px var(--sans); padding: 4px 0; }
+.ai-edit input::placeholder { color: var(--faint); }
+.ai-edit .hint { flex: none; font-size: 11px; color: var(--faint); max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-edit.busy input { color: var(--muted); }
+.ai-edit.busy .hint { color: var(--muted); animation: aiedit-pulse 1.4s ease-in-out infinite; }
+@keyframes aiedit-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .ai-edit.busy .hint { animation: none; } }

@@ -17,6 +17,7 @@ mod search;
 mod replace;
 mod phonefs;
 mod web;
+mod claude;
 mod secrets;
 mod servers;
 mod venv;
@@ -127,6 +128,8 @@ pub fn run() {
             web::frame_check,
             web::open_web_window,
             git::git_run,
+            claude::claude_edit,
+            claude::claude_edit_cancel,
             fs::read_text,
             fs::open_external,
             fs::reveal_in_finder,

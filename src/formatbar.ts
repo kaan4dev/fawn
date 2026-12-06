@@ -79,6 +79,7 @@ const ICON = {
   ol: svg('<path d="M7 4h6M7 8h6M7 12h6"/><path d="M2.5 3l1-.5V6M2.3 9.2c.3-.6 1.6-.6 1.6.3 0 .7-1.6 1.4-1.6 2h1.7" stroke-width="1.1"/>'),
   quote: svg('<path d="M3 4v8M6 5h7M6 8h7M6 11h4"/>'),
   code: svg('<path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/>'),
+  edit: svg('<path d="M8 2.5l1.2 3.3 3.3 1.2-3.3 1.2L8 11.5 6.8 8.2 3.5 7l3.3-1.2z"/><path d="M12.5 11v3M11 12.5h3"/>'),
   ask: svg('<path d="M3 3.5h10v6.5H7l-3 2.5V10H3z"/>'),
   copy: svg('<rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M3 10.5V4a1 1 0 0 1 1-1h6.5"/>'),
 };
@@ -91,13 +92,15 @@ export interface BarOptions {
   ask: () => void;
   /** For "txt": turn the file into Markdown, then run `then` on the new editor. */
   toMarkdown: (then: StateCommand) => void;
+  /** Edit with Claude (⌘K): absent where it cannot work. */
+  edit?: () => void;
 }
 
 /**
  * The bar's buttons. `format` gets each formatting command; the editor runs it on itself, the
  * rendered Markdown view first switches to the source. Styled in styles.css (.cm-seltools).
  */
-export function barDom(kind: "md" | "txt" | "code", agent: string, format: (cmd: StateCommand) => void, ask: () => void, copy: () => void): HTMLElement {
+export function barDom(kind: "md" | "txt" | "code", agent: string, format: (cmd: StateCommand) => void, ask: () => void, copy: () => void, edit?: () => void): HTMLElement {
   const dom = document.createElement("div");
   dom.className = "cm-seltools";
   dom.setAttribute("role", "toolbar");
@@ -128,6 +131,7 @@ export function barDom(kind: "md" | "txt" | "code", agent: string, format: (cmd:
     btn(ICON.quote, `Quote${tip}`, () => format(toggleLines("quote")));
     gap();
   }
+  if (edit) btn(`${ICON.edit}<span>Edit</span>`, "Tell Claude what to change in the selection; you keep or undo the result (⌘K)", edit, "wide");
   btn(`${ICON.ask}<span>${agent ? `Ask ${agent}` : "Ask"}</span>`, `Type the file, the line numbers and this text into ${agent || "the agent"} (⌘L); you add the question`, ask, "wide");
   btn(ICON.copy, "Copy (⌘C)", copy);
   return dom;
@@ -144,7 +148,7 @@ export function formatBar(o: BarOptions): Extension {
     dom: barDom(o.kind, o.agent(), (cmd) => run(cmd)(view), o.ask, () => {
       const r = view.state.selection.main;
       void navigator.clipboard.writeText(view.state.sliceDoc(r.from, r.to));
-    }),
+    }, o.edit),
   });
 
   const field = StateField.define<readonly Tooltip[]>({

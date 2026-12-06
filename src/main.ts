@@ -38,6 +38,8 @@ const loadPreview = () => (previewLoading ??= import("./preview").then((m) => {
   previewMod.onTypePath = (p) => tabs.insert(quotePath(p) + " ");
   previewMod.onDirty = () => { pvSig = ""; renderPvTabs(); };
   previewMod.whoChanged = whoChanged;
+  previewMod.rootOf = (p) => (tabs.workspaces.find((w) => p.startsWith(w.root + "/")) ?? tabs.activeWs).root;
+  previewMod.onHead = (p) => $("pv-run").classList.toggle("hidden", !runnable(p));
   previewMod.onSendSelection = () => sendSelection();
   previewMod.agentName = () => { const t = agentFor(tabs.activeWs); return t ? AGENT[tabs.effectiveKind(t) as "claude" | "codex"] : ""; };
   previewMod.onRenamed = (from, to) => {
@@ -798,6 +800,7 @@ async function convertFile(p: string, to: string) {
   }
 }
 
+$("pv-run").onclick = () => void runPreviewFile();
 $("pv-insert").onclick = () => preview.path && tabs.insert(quotePath(preview.path) + " ");
 $("pv-reveal").onclick = () => preview.path && invoke("reveal_in_finder", { path: preview.path });
 $("pv-open").onclick = () => { if (preview.path) void openExternal(preview.path); };
@@ -952,9 +955,11 @@ addEventListener("keydown", (e) => {
     case "j": return tabs.toggleAI();
     case "p": return goToTerminal();
     case "o": return findFile();
+    case "r": return void runPreviewFile();
     case "d": return void (e.shiftKey ? tabs.unsplit() : tabs.split());
     case "b": app.classList.toggle("no-side"); return void setTimeout(() => tabs.active?.fit.fit(), 0);
-    case "k": return e.shiftKey ? tabs.active?.term.clear() : commandPalette();
+    // ⌘K with text selected in the editor: Edit with Claude. Otherwise the command palette.
+    case "k": return e.shiftKey ? tabs.active?.term.clear() : previewMod?.canInlineEdit() ? void previewMod.inlineEdit() : commandPalette();
     case "[": return e.shiftKey ? tabs.stepWs(-1) : tabs.step(-1);
     case "]": return e.shiftKey ? tabs.stepWs(1) : tabs.step(1);
     case "{": return tabs.stepWs(-1);
@@ -964,6 +969,47 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { if (e.key === "Control") tabs.endCycle(); });
 addEventListener("blur", () => tabs.endCycle());
 
+
+// ---------- run the file in the preview (⌘R) ----------
+const RUNNERS: [RegExp, string][] = [[/\.py$/i, "python"], [/\.(sh|bash)$/i, "bash"], [/\.zsh$/i, "zsh"], [/\.(js|mjs|cjs)$/i, "node"], [/\.rb$/i, "ruby"], [/\.swift$/i, "swift"], [/\.sql$/i, "sql"]];
+function runnable(p: string | null): string {
+  if (!p || !p.startsWith("/")) return "";
+  const r = RUNNERS.find(([re]) => re.test(p));
+  return r && (r[1] !== "sql" || settings.dataPanel) ? r[1] : "";
+}
+/**
+ * Python, shell, Node, Ruby and Swift files run in a free terminal of the project (a new one if
+ * every terminal is busy); unsaved edits are saved first. SQL opens in the data panel. If the
+ * run fails, the terminal's "Ask Claude" bar takes it from there.
+ */
+async function runPreviewFile() {
+  const p = preview.path;
+  const how = runnable(p);
+  if (!p || !how) return;
+  const pv = await loadPreview();
+  if (pv.isDirty(p) && !(await pv.saveFile(p))) return toast(`${basename(p)} changed on disk; save it first.`, "error");
+  const ws = tabs.workspaces.find((w) => p.startsWith(w.root + "/")) ?? tabs.activeWs;
+  if (how === "sql") {
+    const sql = await invoke<{ kind: string; content?: string }>("read_text", { path: p }).catch(() => null);
+    localStorage.setItem("fawn-sql-start", sql?.content ?? "");
+    return panels.data(ws);
+  }
+  const dir = p.slice(0, p.lastIndexOf("/"));
+  let cmd = how;
+  if (how === "python") {
+    // The project's own environment when it has one.
+    const venvs = [ws.root + "/.venv/bin/python", ws.root + "/venv/bin/python"];
+    const found = await invoke<number[]>("paths_exist", { paths: venvs }).catch(() => [0, 0]);
+    const i = found.findIndex((x) => x === 1);
+    cmd = i >= 0 ? quotePath(venvs[i]) : "python3";
+  }
+  const free = tabs.wsTabs(ws).find((t) => t.kind === "shell" && !tabs.isBusy(t) && !t.running);
+  const t = free ?? await tabs.open(dir, null, false, ws);
+  const line = `cd ${quotePath(dir)} && ${cmd} ${quotePath(p)}`;
+  // A new shell needs a moment before it reads what is typed.
+  setTimeout(() => { void invoke("pty_write", { id: t.ptyId, data: plainText(line) + "\r" }); }, free ? 0 : 600);
+  tabs.activate(t);
+}
 
 // ---------- recent files (⌘K, ⌘O) ----------
 const RECENT_KEY = "fawn-recent-files";
@@ -1156,6 +1202,8 @@ function commands(): Cmd[] {
     { label: "Check for Updates…", run: () => void checkForUpdate(true) },
     { label: "Fawn on GitHub", run: () => openUrl("https://github.com/kaan4dev/fawn") },
     ...(DONATE_URL ? [{ label: "Buy Me a Coffee", run: () => openUrl(DONATE_URL) }] : []),
+    { label: "Edit Selection with Claude…", keys: "⌘K", also: "ai rewrite refactor değiştir", when: () => !!previewMod?.selection()?.text, run: () => void previewMod?.inlineEdit() },
+    { label: "Run This File", keys: "⌘R", also: "çalıştır execute", when: () => !!runnable(preview.path), run: () => void runPreviewFile() },
     { label: "Open Recent File…", keys: "⌘O", also: "son dosya", run: () => findFile() },
     ...gitCommands(),
     ...terminalCommands(t, ws),

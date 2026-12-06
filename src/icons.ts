@@ -7,6 +7,7 @@ const P: Record<string, string> = {
   folder: '<path d="M1.5 4.5v8h13v-7H7.5L6 3.5H1.5z"/>',
   file: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>',
   insert: '<path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5"/><path d="M6 7.5L3.5 10 6 12.5"/>',
+  run: '<path d="M5 3.5v9l7-4.5z"/>',
   reveal: '<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>',
   open: '<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5"/><path d="M11.5 9.5v4h-9v-9h4"/>',
   chevron: '<path d="M6 3.5L10.5 8 6 12.5"/>',
