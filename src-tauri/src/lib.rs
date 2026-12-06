@@ -18,6 +18,7 @@ mod replace;
 mod phonefs;
 mod web;
 mod claude;
+mod history;
 mod secrets;
 mod servers;
 mod venv;
@@ -130,6 +131,9 @@ pub fn run() {
             git::git_run,
             claude::claude_edit,
             claude::claude_edit_cancel,
+            history::history_snapshot,
+            history::history_list,
+            history::history_read,
             fs::read_text,
             fs::open_external,
             fs::reveal_in_finder,

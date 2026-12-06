@@ -837,6 +837,9 @@ export class Tabs {
     const since = t.burstWall - 1500;
     const files = since > 0 ? await invoke<string[]>("files_changed_since", { root: t.ws.root, since }).catch(() => []) : [];
     t.lastRun = { at: Date.now(), files };
+    // What the agent wrote goes into the file history (text files only, see history.rs).
+    const by = this.effectiveKind(t) === "codex" ? "codex" : this.effectiveKind(t) === "claude" ? "claude" : "agent";
+    for (const f of files.slice(0, 50)) void invoke("history_snapshot", { path: f, source: by }).catch(() => {});
     // A permission or choice menu is on screen: the poll already said so.
     if (t.askFrom === "screen" || t.queue?.running) return this.onChange();
     // Claude and Codex: read the final message. Ending on a question means it waits for you.

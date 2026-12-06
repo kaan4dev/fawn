@@ -360,6 +360,7 @@ async function showPreview(path: string | null) {
   else if (path === "procs:") panels.procs();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (path.startsWith("replace:")) panels.replaceInFiles(wsByRoot(path.slice(8)));
+  else if (path.startsWith("history:")) void (await loadPreview()).showHistory(path.slice(8), (p) => previewOpen(p));
   else if (/^https?:\/\//.test(path)) preview.showUrl(path);
   else if (path === "scratch:") preview.showScratch(tabs.activeWs.root, (saved) => {
     tabs.activeWs.open = tabs.activeWs.open.filter((k) => k !== "scratch:");
@@ -372,7 +373,7 @@ async function showPreview(path: string | null) {
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:|procs:|replace:)/.test(target)) {
+  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:|procs:|replace:|history:)/.test(target)) {
     app.classList.remove("no-preview");
     rememberOpen(target);
     tree.select(target);
@@ -434,6 +435,7 @@ function pvLabel(k: string): string {
   if (k.startsWith("git:")) return "Changes";
   if (k.startsWith("data:")) return "Data";
   if (k.startsWith("replace:")) return "Replace";
+  if (k.startsWith("history:")) return `History: ${basename(k.slice(8))}`;
   if (k === "prompts:") return "Prompts";
   if (k === "new-project:") return "New project";
   if (/^https?:/.test(k)) { try { return new URL(k).host; } catch { return k; } }
@@ -514,6 +516,8 @@ function pvTabMenu(k: string) {
       { text: "Copy Relative Path", action: () => navigator.clipboard.writeText(rel) },
       { text: "Type Path in Terminal", action: () => tabs.insert(quotePath(k) + " ") },
       { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: k }) },
+      null,
+      { text: "Show File History", action: () => previewOpen("history:" + k) },
     ] : []),
   ]);
 }
@@ -1203,6 +1207,7 @@ function commands(): Cmd[] {
     { label: "Fawn on GitHub", run: () => openUrl("https://github.com/kaan4dev/fawn") },
     ...(DONATE_URL ? [{ label: "Buy Me a Coffee", run: () => openUrl(DONATE_URL) }] : []),
     { label: "Edit Selection with Claude…", keys: "⌘K", also: "ai rewrite refactor değiştir", when: () => !!previewMod?.selection()?.text, run: () => void previewMod?.inlineEdit() },
+    { label: "Show File History", also: "versions geçmiş restore eski sürüm undo", when: () => !!preview.path?.startsWith("/"), run: () => previewOpen("history:" + preview.path) },
     { label: "Run This File", keys: "⌘R", also: "çalıştır execute", when: () => !!runnable(preview.path), run: () => void runPreviewFile() },
     { label: "Open Recent File…", keys: "⌘O", also: "son dosya", run: () => findFile() },
     ...gitCommands(),

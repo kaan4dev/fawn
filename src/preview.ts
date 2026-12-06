@@ -95,6 +95,9 @@ const PDF = /\.pdf$/i;
 const MD = /\.(md|markdown|mdx)$/i;
 
 
+/** Keep a version in the file history (history.rs); never in the way of saving. */
+const snap = (path: string, source: string) => invoke("history_snapshot", { path, source }).catch(() => false);
+
 export class Preview {
   path: string | null = null;
   private view: EditorView | null = null;
@@ -788,7 +791,9 @@ export class Preview {
     if (!d) return true;
     const now = await invoke<string>("file_stamp", { path }).catch(() => "");
     if (!force && d.stamp && now && now !== d.stamp) return false;
+    await snap(path, "before");
     await writeOwn(path, new TextEncoder().encode(d.state.doc.toString()));
+    void snap(path, "saved");
     this.drafts.delete(path);
     this.onDirty();
     return true;
@@ -824,7 +829,9 @@ export class Preview {
     }
     if (this.cur !== c || this.view !== view) return false;
     const doc = view.state.doc;
+    await snap(c.path, "before");
     await writeOwn(c.path, new TextEncoder().encode(doc.toString()));
+    void snap(c.path, "saved");
     if (c.comparing) await this.endCompare(doc.toString());
     c.disk = doc;
     c.conflict = false;
@@ -893,6 +900,15 @@ export class Preview {
     this.view.dispatch({ effects: [this.cmp.reconfigure([]), this.marks.reconfigure(x.changeMarks())] });
     this.body.querySelector(".conflict-bar")?.remove();
     this.updateDirty();
+  }
+
+  /** Earlier versions of a file Fawn kept (history.rs), with a diff and Restore. */
+  async showHistory(path: string, open: (p: string) => void) {
+    const m = await import("./historypanel");
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    await this.showCustom(`history:${path}`, `History of ${name}`, path, (host, alive) => m.buildHistory(host, path, {
+      isDirty: (p) => this.isDirty(p), discard: (p) => this.discard(p), highlight, theme: PANEL_THEME, openFile: open,
+    }, alive));
   }
 
   /** The project folder a file belongs to (set by the app), for Claude's context. */
@@ -993,6 +1009,8 @@ export class Preview {
       this.updateDirty();
       if (draft?.conflict) this.conflictBar();
       else if (draft) void this.checkStamp();
+      // A first version in the file history, so there is one from before any agent's edit.
+      void invoke("history_snapshot", { path, source: "opened", onlyFirst: true }).catch(() => {});
       // The committed text, for the changed-line strip. Outside git there is no strip.
       void invoke<string | null>("git_head_text", { path }).then((head) => {
         if (this.cur?.path === path && this.view && x) this.view.dispatch({ effects: x.headEffect(head) });
