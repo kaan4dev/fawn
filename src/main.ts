@@ -1057,6 +1057,7 @@ function terminalCommands(t: Tab | null, ws: Workspace): Cmd[] {
       items: (q) => tabs.workspaces.filter((w) => w !== t.ws && palette.fuzzy(q, w.name, 0) > 0).map((w) => ({ label: w.name, detail: tilde(w.root), run: () => tabs.moveToWs(t, w) })),
     }) },
     ...(agentName ? [{ label: `${agentName}: Restart in This Terminal (Continue Session)`, also: "reload yeniden", run: async () => { await closeTab(t); if (!tabs.tabs.includes(t)) void tabs.goAI(kind, true, ws, "continue"); } }] : []),
+    { label: "Ask Claude About the Failed Command", also: "error hata fix düzelt", when: () => !!t.failed, run: () => tabs.onAskAboutFailure(t) },
     { label: "Stop What Is Running (⌃C)", also: "interrupt kill cancel durdur", run: () => { void invoke("pty_write", { id: t.ptyId, data: "\x03" }); t.term.focus(); } },
     { label: "Copy All Terminal Text", also: "output", run: () => { void invoke("clipboard_write", { text: plain() }); toast("Copied the whole terminal."); } },
     { label: "Scroll to Top", run: () => t.term.scrollToTop() },
@@ -1365,6 +1366,38 @@ tabs.onAsking = (t, q) => {
 };
 // A queue tells you once, when its last task is done (each step is visible in the sidebar),
 // and whenever a task ended on a question (the queue goes on; the question stays in the list).
+/** A terminal where Claude or Codex is really running now in this project (not one that has exited). */
+function runningAgent(ws: Workspace): Tab | undefined {
+  const live = (t: Tab) => t.kind === "claude" || t.kind === "codex";
+  return ws.mru.find((t) => t.kind === "claude") ?? ws.mru.find(live);
+}
+/**
+ * "Ask Claude" on a failed command: type the command, where it ran, its exit status and its
+ * output into Claude, without Enter, so you add what you want ("fix it"). Claude is started
+ * first when it is not running in the project.
+ */
+tabs.onAskAboutFailure = async (from) => {
+  const f = from.failed;
+  if (!f) return;
+  const ws = from.ws;
+  let t = runningAgent(ws);
+  if (!t) {
+    toast("Starting Claude…");
+    await tabs.goAI("claude", true, ws, "new");
+    // Wait until Claude is up and has drawn its screen.
+    for (let i = 0; i < 60 && !(t = runningAgent(ws)); i++) await new Promise((r) => setTimeout(r, 500));
+    if (t) for (let i = 0; i < 20 && performance.now() - t.lastOutput < 1500; i++) await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!t) return toast("Claude did not start. Start it with ⌘J and try again.", "error");
+  const where = f.cwd.startsWith(ws.root) ? (f.cwd === ws.root ? "the project folder" : f.cwd.slice(ws.root.length + 1)) : tilde(f.cwd);
+  const secs = Math.round(f.ms / 1000);
+  const text = `This command failed in ${where} (exit ${f.status}${secs >= 5 ? `, after ${secs} s` : ""}):\n\n$ ${f.cmd}\n\`\`\`\n${f.output.replace(/\`\`\`/g, "ʼʼʼ") || "(no output)"}\n\`\`\`\n`;
+  // A paste: new lines never send it, control characters cannot end it early.
+  void invoke("pty_write", { id: t.ptyId, data: "\x1b[200~" + plainText(text) + "\x1b[201~" });
+  from.failed = null;
+  tabs.drawFailed(from);
+  tabs.activate(t);
+};
 tabs.onScheduled = (t, s, why) => {
   const short = s.text.length > 80 ? s.text.slice(0, 79) + "…" : s.text;
   const agent = s.kind === "codex" ? "Codex" : s.kind === "claude" ? "Claude" : "the terminal";

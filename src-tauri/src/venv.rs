@@ -1,6 +1,8 @@
 //! Python virtual environments: a project's `.venv` is active in every new zsh terminal.
 //! Fawn points zsh at a small set of startup files that first load the user's own
 //! (.zshenv, .zprofile, .zshrc, .zlogin, unchanged) and then activate the environment.
+//! The .zshrc also marks where each command starts and how it ended (OSC 6973 C and D), so
+//! Fawn can offer to ask Claude about a command that failed.
 use std::path::{Path, PathBuf};
 
 /// The nearest `.venv` (or `venv`) from `cwd` up to `root`, if it has an activate script.
@@ -27,7 +29,15 @@ pub fn venv_path(cwd: String, root: Option<String>) -> Option<String> {
 const PROXY: &[(&str, &str)] = &[
     (".zshenv", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zshenv\"\n"),
     (".zprofile", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zprofile\"\n"),
-    (".zshrc", "ZDOTDIR=\"${FAWN_USER_ZDOTDIR:-$HOME}\"\n[ -f \"$ZDOTDIR/.zshrc\" ] && source \"$ZDOTDIR/.zshrc\"\nif [ -n \"$FAWN_VENV\" ] && [ -f \"$FAWN_VENV/bin/activate\" ]; then source \"$FAWN_VENV/bin/activate\"; fi\nif [ -n \"$FAWN_BIN\" ]; then PATH=\"$FAWN_BIN:$PATH\"; fi\nunset FAWN_VENV FAWN_USER_ZDOTDIR\n"),
+    (".zshrc", "ZDOTDIR=\"${FAWN_USER_ZDOTDIR:-$HOME}\"\n[ -f \"$ZDOTDIR/.zshrc\" ] && source \"$ZDOTDIR/.zshrc\"\nif [ -n \"$FAWN_VENV\" ] && [ -f \"$FAWN_VENV/bin/activate\" ]; then source \"$FAWN_VENV/bin/activate\"; fi\nif [ -n \"$FAWN_BIN\" ]; then PATH=\"$FAWN_BIN:$PATH\"; fi\nunset FAWN_VENV FAWN_USER_ZDOTDIR\n\
+if [ -n \"$FAWN_MARKS\" ]; then\n\
+  __fawn_ran=\n\
+  __fawn_preexec() { local c=\"${1//[[:cntrl:]]/ }\"; print -rn -- $'\\e]6973;C;'\"${c[1,600]}\"$'\\a'; __fawn_ran=1; }\n\
+  __fawn_precmd() { local s=$?; [ -n \"$__fawn_ran\" ] && print -rn -- $'\\e]6973;D;'\"$s\"$'\\a'; __fawn_ran=; }\n\
+  preexec_functions=(${preexec_functions[@]} __fawn_preexec)\n\
+  precmd_functions=(__fawn_precmd ${precmd_functions[@]})\n\
+fi\n\
+unset FAWN_MARKS\n"),
     (".zlogin", "[ -f \"${FAWN_USER_ZDOTDIR:-$HOME}/.zlogin\" ] && source \"${FAWN_USER_ZDOTDIR:-$HOME}/.zlogin\"\n"),
 ];
 
@@ -78,6 +88,25 @@ mod tests {
         std::fs::write(base.join("outside/.venv/bin/activate"), "").unwrap();
         assert_eq!(super::find(&base.join("outside/a/b"), Some(&p)), None);
         assert_eq!(super::find(&base.join("outside"), Some(&p)), Some(base.join("outside/.venv")), "the folder itself still counts (and is asked about)");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A real zsh, with an empty home: each command reports its start and its exit status.
+    #[test]
+    fn marks_commands_and_their_exit_status() {
+        let base = std::env::temp_dir().join(format!("fawn-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let z = zdotdir(&base).unwrap();
+        let out = std::process::Command::new("/bin/zsh").arg("-i")
+            .env("ZDOTDIR", &z).env("FAWN_USER_ZDOTDIR", &home).env("HOME", &home).env("FAWN_MARKS", "1")
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+            .spawn().and_then(|mut c| { use std::io::Write; c.stdin.take().unwrap().write_all(b"false\necho hi\nexit\n")?; c.wait_with_output() }).unwrap();
+        let all = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert!(all.contains("\x1b]6973;C;false\x07"), "{all:?}");
+        assert!(all.contains("\x1b]6973;D;1\x07"), "{all:?}");
+        assert!(all.contains("\x1b]6973;C;echo hi\x07") && all.contains("\x1b]6973;D;0\x07"), "{all:?}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

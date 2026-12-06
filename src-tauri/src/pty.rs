@@ -107,8 +107,10 @@ pub fn pty_spawn(app: AppHandle, state: State<'_, Ptys>, opts: Spawn, on_data: C
         let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
         cmd.env("PATH", format!("{}:{path}", bin.to_string_lossy()));
     }
-    if is_zsh && (venv_dir.is_some() || bin.is_some())
+    // zsh always goes through Fawn's startup files: they mark where commands start and end.
+    if is_zsh
         && let Some(z) = data.as_deref().and_then(|d| crate::venv::zdotdir(d).ok()) {
+        cmd.env("FAWN_MARKS", "1");
         cmd.env("FAWN_USER_ZDOTDIR", std::env::var("ZDOTDIR").unwrap_or_else(|_| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()));
         cmd.env("ZDOTDIR", z);
         if let Some(v) = venv_dir { cmd.env("FAWN_VENV", v); }

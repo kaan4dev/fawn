@@ -1,4 +1,4 @@
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
@@ -109,6 +109,32 @@ export interface Tab {
   previewPath: string | null;
   /** Name the user gave the tab; null means "derive it". */
   name: string | null;
+  /** The shell command running now (zsh tells Fawn, see venv.rs), and where its output starts. */
+  running: { cmd: string; marker: IMarker; at: number } | null;
+  /** The last command, if it failed: offered to the agent. Cleared when the next one starts. */
+  failed: Failure | null;
+}
+
+export interface Failure { cmd: string; status: number; cwd: string; output: string; at: number; ms: number }
+
+/** Commands whose non-zero exit is an answer, not an error, and programs you leave yourself. */
+export const NOT_ERRORS = /^(\s*(sudo|time|noglob|nocorrect)\s+)*(claude|codex|grep|egrep|rg|ag|diff|cmp|test|\[|\[\[|which|type|command|whence|false|less|more|man|vi|vim|nvim|nano|top|htop|btop|ssh|mosh|exit|fg|git (diff|grep)|tig|lazygit|tmux|watch)(\s|$)|^\s*(python3?|ipython|node|psql|sqlite3|mysql|clickhouse(-client)?|irb)\s*$/;
+
+/** What a command printed: from its first output line up to the cursor, wrapped lines joined. */
+export function outputSince(term: Terminal, fromLine: number, maxLines = 120, maxChars = 12000): string {
+  const b = term.buffer.active;
+  const last = b.baseY + b.cursorY;
+  const lines: string[] = [];
+  for (let i = Math.max(0, fromLine); i <= last && i < b.length; i++) {
+    const l = b.getLine(i);
+    if (!l) continue;
+    const text = l.translateToString(true);
+    if (l.isWrapped && lines.length) lines[lines.length - 1] += text; else lines.push(text);
+  }
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  let out = lines.slice(-maxLines).join("\n");
+  if (out.length > maxChars) out = "…" + out.slice(-maxChars);
+  return (lines.length > maxLines ? "…\n" : "") + out;
 }
 
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
@@ -490,8 +516,10 @@ export class Tabs {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
       launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null, schedule: [],
-      previewPath: null, name: null,
+      previewPath: null, name: null, running: null, failed: null,
     };
+    // zsh marks each command: "C;<command>" when it starts, "D;<exit status>" when it ends.
+    term.parser.registerOscHandler(6973, (data) => { this.mark(tab, data); return true; });
 
     if (this.pendingHistory.length) {
       const past = this.pendingHistory.shift();
@@ -753,6 +781,53 @@ export class Tabs {
   }
   /** A scheduled task went into the queue: `why` is "" when it is on its way, else why it waits for you. */
   onScheduled: (t: Tab, s: Scheduled, why: "" | "late" | "not-running") => void = () => {};
+
+  private mark(t: Tab, data: string) {
+    if (data.startsWith("C;")) {
+      t.running?.marker.dispose();
+      t.running = { cmd: data.slice(2).trim(), marker: t.term.registerMarker(0), at: Date.now() };
+      if (t.failed) { t.failed = null; this.drawFailed(t); }
+      return;
+    }
+    if (!data.startsWith("D;")) return;
+    const r = t.running;
+    t.running = null;
+    if (!r) return;
+    const status = Number(data.slice(2));
+    // 130: stopped with ⌃C; 148: suspended with ⌃Z. You did that, it is not an error.
+    if (status && status !== 130 && status !== 148 && !NOT_ERRORS.test(r.cmd) && !NOT_ERRORS.test(r.cmd.split("|").pop()!.trim()) && !r.marker.isDisposed) {
+      t.failed = { cmd: r.cmd, status, cwd: t.cwd, output: outputSince(t.term, r.marker.line), at: Date.now(), ms: Date.now() - r.at };
+      this.drawFailed(t);
+    }
+    r.marker.dispose();
+  }
+  /** The bar over a terminal whose last command failed. */
+  drawFailed(t: Tab) {
+    t.el.querySelector(".cmd-failed")?.remove();
+    const f = t.failed;
+    if (!f) return;
+    const bar = document.createElement("div");
+    bar.className = "cmd-failed";
+    bar.setAttribute("role", "status");
+    const what = document.createElement("span");
+    what.className = "what";
+    what.textContent = `${f.cmd.length > 60 ? f.cmd.slice(0, 59) + "…" : f.cmd} failed (exit ${f.status})`;
+    what.title = f.cmd;
+    const askBtn = document.createElement("button");
+    askBtn.className = "ask";
+    askBtn.textContent = "Ask Claude";
+    askBtn.title = "Type the command, its output and the folder into Claude; you add what to do";
+    askBtn.onclick = () => this.onAskAboutFailure(t);
+    const close = document.createElement("button");
+    close.className = "x";
+    close.setAttribute("aria-label", "Dismiss");
+    close.textContent = "×";
+    close.onclick = () => { t.failed = null; this.drawFailed(t); t.term.focus(); };
+    for (const b of [askBtn, close]) b.addEventListener("mousedown", (e) => e.stopPropagation());
+    bar.append(what, askBtn, close);
+    t.el.appendChild(bar);
+  }
+  onAskAboutFailure: (t: Tab) => void = () => {};
 
   /** A queued task finished (and the next one will go out), or the whole queue did. */
   onQueueStep: (t: Tab, queueDone: boolean, task: Task) => void = () => {};

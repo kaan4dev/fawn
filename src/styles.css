@@ -826,3 +826,15 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 #toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 8px); max-width: min(560px, 80vw); padding: 8px 14px; border-radius: 9px; background: rgba(43,44,49,.97); color: var(--text); font-size: 12px; line-height: 1.45; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 10px 30px rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 50; white-space: pre-wrap; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 #toast.error { box-shadow: 0 0 0 1px rgba(232,119,111,.45), 0 10px 30px rgba(0,0,0,.4); }
+
+/* ---------- a command failed: offer it to Claude ---------- */
+.cmd-failed { position: absolute; top: 6px; right: 10px; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 40px); padding: 5px 6px 5px 12px; border-radius: 9px; background: rgba(38,39,44,.96); box-shadow: 0 0 0 1px rgba(232,119,111,.35), 0 8px 24px rgba(0,0,0,.35); font: 12px var(--sans); color: var(--muted); animation: cmdfail-in .16s ease-out; }
+.cmd-failed .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-failed .what::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #e8776f; margin-right: 8px; vertical-align: 1px; }
+.cmd-failed button { flex: none; font: inherit; border-radius: 6px; cursor: pointer; }
+.cmd-failed .ask { padding: 3px 10px; background: var(--text); color: var(--ink); font-weight: 600; }
+.cmd-failed .ask:hover { opacity: .88; }
+.cmd-failed .x { width: 22px; height: 22px; color: var(--faint); font-size: 15px; line-height: 1; }
+.cmd-failed .x:hover { color: var(--text); background: var(--select); }
+@keyframes cmdfail-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .cmd-failed { animation: none; } }

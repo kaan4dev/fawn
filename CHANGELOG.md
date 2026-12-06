@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When a command fails in a terminal (zsh), a bar at the top of the terminal says which one and offers Ask Claude: it types the command, the folder, the exit status and the output into Claude (starting Claude in the project if needed), without Enter, so you add what you want. Not for commands whose non-zero exit is an answer (grep, diff, test), for ⌃C, or for programs you leave yourself (vim, ssh, a bare python). Also in ⌘K.
+
 ## 0.15.0
 
 ⌘K does much more:
