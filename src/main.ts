@@ -958,7 +958,7 @@ addEventListener("keydown", (e) => {
       return tabs.active && void closeTab(tabs.active);
     case "j": return tabs.toggleAI();
     case "p": return goToTerminal();
-    case "o": return findFile();
+    case "o": return e.shiftKey ? void goToSymbol() : findFile();
     case "r": return void runPreviewFile();
     case "d": return void (e.shiftKey ? tabs.unsplit() : tabs.split());
     case "b": app.classList.toggle("no-side"); return void setTimeout(() => tabs.active?.fit.fit(), 0);
@@ -973,6 +973,23 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { if (e.key === "Control") tabs.endCycle(); });
 addEventListener("blur", () => tabs.endCycle());
 
+
+// ---------- go to a symbol in the file (⌘⇧O) ----------
+async function goToSymbol() {
+  const syms = await previewMod?.fileSymbols();
+  if (!syms) return toast("Open a file in the preview first.");
+  if (!syms.length) return toast("No functions, classes or headings found in this file.");
+  palette.openList({
+    placeholder: `Go to a symbol in ${basename(preview.path ?? "")}`,
+    empty: "No symbol matches.",
+    onClose: () => {},
+    items: (q) => syms
+      .map((sy) => ({ sy, score: palette.fuzzy(q, sy.name, 0) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => (q ? b.score - a.score : 0))
+      .map(({ sy }) => ({ label: "  ".repeat(Math.min(sy.depth, 4)) + sy.name, detail: `${sy.kind} · line ${sy.line}`, run: () => previewMod?.jumpTo(sy.from) })),
+  });
+}
 
 // ---------- run the file in the preview (⌘R) ----------
 const RUNNERS: [RegExp, string][] = [[/\.py$/i, "python"], [/\.(sh|bash)$/i, "bash"], [/\.zsh$/i, "zsh"], [/\.(js|mjs|cjs)$/i, "node"], [/\.rb$/i, "ruby"], [/\.swift$/i, "swift"], [/\.sql$/i, "sql"]];
@@ -1208,6 +1225,7 @@ function commands(): Cmd[] {
     ...(DONATE_URL ? [{ label: "Buy Me a Coffee", run: () => openUrl(DONATE_URL) }] : []),
     { label: "Edit Selection with Claude…", keys: "⌘K", also: "ai rewrite refactor değiştir", when: () => !!previewMod?.selection()?.text, run: () => void previewMod?.inlineEdit() },
     { label: "Show File History", also: "versions geçmiş restore eski sürüm undo", when: () => !!preview.path?.startsWith("/"), run: () => previewOpen("history:" + preview.path) },
+    { label: "Go to Symbol in File…", keys: "⌘⇧O", also: "function outline fonksiyon", when: () => !!preview.path?.startsWith("/"), run: () => void goToSymbol() },
     { label: "Run This File", keys: "⌘R", also: "çalıştır execute", when: () => !!runnable(preview.path), run: () => void runPreviewFile() },
     { label: "Open Recent File…", keys: "⌘O", also: "son dosya", run: () => findFile() },
     ...gitCommands(),

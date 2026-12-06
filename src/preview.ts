@@ -911,6 +911,20 @@ export class Preview {
     }, alive));
   }
 
+  /** Functions, classes, headings… of the file in the editor, for ⌘⇧O. */
+  async fileSymbols(): Promise<import("./editorplus").Sym[] | null> {
+    if (!this.view || !this.viewIsFile) return null;
+    const m = await import("./editorplus");
+    return this.view ? m.symbols(this.view.state, /\.sql$/i.test(this.path ?? "")) : null;
+  }
+  jumpTo(pos: number) {
+    const v = this.view;
+    if (!v) return;
+    const l = v.state.doc.lineAt(Math.min(pos, v.state.doc.length));
+    v.dispatch({ selection: { anchor: l.from, head: l.to }, effects: EditorView.scrollIntoView(l.from, { y: "center" }) });
+    v.focus();
+  }
+
   /** The project folder a file belongs to (set by the app), for Claude's context. */
   rootOf: (path: string) => string = (p) => p.slice(0, p.lastIndexOf("/"));
 
@@ -975,7 +989,7 @@ export class Preview {
     const lang = desc ? await desc.load().catch(() => null) : null;
     const path = this.path ?? "";
     const own = editable && this.viewIsFile && path.startsWith("/");
-    const [x, fb] = own ? await Promise.all([import("./editorx"), import("./formatbar")]) : [null, null];
+    const [x, fb, plus] = own ? await Promise.all([import("./editorx"), import("./formatbar"), import("./editorplus")]) : [null, null, null];
     const kind = MD.test(name) ? "md" : /\.txt$/i.test(name) ? "txt" : "code";
     if (my !== this.token) return;
     const draft = own ? this.drafts.get(path) : undefined;
@@ -995,6 +1009,7 @@ export class Preview {
         keymap.of([{ key: "Mod-l", preventDefault: true, run: () => { this.onSendSelection(); return true; } }]),
         ...(editable ? [
           history(), indentOnInput(), bracketMatching(), closeBrackets(), this.cmp.of([]),
+          ...(plus ? [plus.editorPlus({ code: kind === "code", sql: /\.sql$/i.test(name) })] : []),
           keymap.of([
             { key: "Mod-s", preventDefault: true, run: () => { void this.saveCode(); return true; } },
             ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
