@@ -72,6 +72,7 @@
   .switch button { flex: none; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 14px; color: var(--muted); }
   .switch button.on { background: var(--raise); color: var(--text); }
   pre { flex: 1; margin: 0; padding: 12px 12px 18px; overflow: auto; font: 12px/1.42 var(--mono); white-space: pre-wrap; word-break: break-word; color: #e7e5e1; -webkit-overflow-scrolling: touch; }
+  pre .rule { display: block; height: 0; border-top: 1px solid #5d5c59; margin: .7em 0; opacity: .8; }
   pre .b { font-weight: 700; } pre .d { opacity: .55; }
   .dock { flex: none; background: rgba(23,24,27,.96); border-top: 1px solid var(--hair); padding: 8px 0 calc(var(--bottom) + 8px); }
   .chips, .keys { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 8px; scrollbar-width: none; }
@@ -457,6 +458,7 @@
     }));
   }
   // Polls never pile up on a slow network, and an answer for a terminal you already left is dropped.
+  const RULE = /^\s*[╭╰┌└├]?[─━═╌┄-]{12,}[╮╯┐┘┤]?\s*$/;
   let tailSeq = 0, tailBusy = false, lastSig = "", changed = [], polls = 0;
   async function tail(jump) {
     if (current === null || locked() || document.hidden) return;
@@ -479,6 +481,15 @@
         const atBottom = jump || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
         const frag = document.createDocumentFragment();
         d.lines.forEach((segs, i) => {
+          // A rule drawn across the Mac's terminal width (Claude's input box) would wrap into
+          // several lines of dashes on the phone: draw it as one line the width of the screen.
+          if (RULE.test(segs.map((x) => x[0]).join(""))) {
+            const r = document.createElement("span");
+            r.className = "rule";
+            if (segs[0] && segs[0][1]) r.style.borderColor = segs[0][1];
+            frag.appendChild(r);
+            return;
+          }
           for (const [text, fg, bold, dim] of segs) {
             const s = document.createElement("span");
             s.textContent = text;
@@ -486,7 +497,8 @@
             s.className = (bold ? "b" : "") + (dim ? " d" : "");
             frag.appendChild(s);
           }
-          if (i < d.lines.length - 1) frag.appendChild(document.createTextNode("\n"));
+          // No line break before a rule: the rule is a block and breaks the line itself.
+          if (i < d.lines.length - 1 && !RULE.test(d.lines[i + 1].map((x) => x[0]).join(""))) frag.appendChild(document.createTextNode("\n"));
         });
         pre.replaceChildren(frag);
         if (atBottom) pre.scrollTop = pre.scrollHeight;

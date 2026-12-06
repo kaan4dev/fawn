@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Phone: a line drawn across the terminal (Claude's input box) is one line the width of the phone, no longer several lines of dashes.
+
 ## 0.14.0
 
 - Tableau workbooks (.twb) and data sources (.tds) open with an outline above the XML: calculated fields with readable formulas (field ids shown as their names), parameters, data sources with their connection and table, worksheets, and dashboards with the sheets on them. Search covers names and formulas, in Turkish and English; click an item to select it in the XML.
