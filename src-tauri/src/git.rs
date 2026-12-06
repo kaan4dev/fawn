@@ -275,7 +275,17 @@ pub async fn git_summary(path: String) -> Option<Summary> {
 
 #[cfg(test)]
 mod tests {
-    use super::{risky, web_url};
+    use super::{risky, valid_branch, web_url};
+
+    #[test]
+    fn branch_names() {
+        let d = std::env::temp_dir();
+        let d = d.to_str().unwrap();
+        assert!(valid_branch(d, "feature/twb-outline").is_ok());
+        for bad in ["-f", "--upload-pack=x", "a b", "a..b", "", "x\nmain", "HEAD~1", "a:b"] {
+            assert!(valid_branch(d, bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn refuses_repos_whose_config_runs_programs() {
@@ -313,4 +323,53 @@ mod tests {
         assert_eq!(web_url("ssh://git@gitlab.com/group/sub/repo.git").as_deref(), Some("https://gitlab.com/group/sub/repo"));
         assert_eq!(web_url("/local/path/repo"), None);
     }
+}
+
+/// A branch name you typed or picked: no options, no odd characters, and one git accepts.
+fn valid_branch(dir: &str, name: &str) -> Result<(), String> {
+    if name.is_empty() || name.starts_with('-') || name.len() > 200 || name.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("That is not a valid branch name.".into());
+    }
+    user_git(dir, &["check-ref-format", "--branch", name]).map(|_| ()).map_err(|_| "That is not a valid branch name.".into())
+}
+
+/// Git from the command palette, by name: only these, with checked arguments.
+#[tauri::command]
+pub async fn git_run(root: String, action: String, arg: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let arg = arg.unwrap_or_default();
+        let creds = |e: String| if e.contains("could not read Username") || e.contains("terminal prompts disabled") || e.contains("Permission denied (publickey)") {
+            "Git needs your credentials. Run the command once in a terminal to sign in.".to_string()
+        } else { e };
+        match action.as_str() {
+            "branches" => user_git(&root, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes"]),
+            "pull" => user_git(&root, &["pull", "--ff-only"]).map_err(creds).map_err(|e| if e.contains("Not possible to fast-forward") || e.contains("diverging") {
+                "Your branch and the remote both have new commits. Merge or rebase them in a terminal.".to_string()
+            } else { e }),
+            "fetch" => user_git(&root, &["fetch", "--prune"]).map_err(creds),
+            "push" => match user_git(&root, &["push"]) {
+                // A new branch: publish it and remember where it goes.
+                Err(e) if e.contains("has no upstream branch") => user_git(&root, &["push", "-u", "origin", "HEAD"]).map_err(creds),
+                r => r.map_err(creds),
+            },
+            "commit-all" => {
+                if arg.trim().is_empty() { return Err("Write a commit message first.".into()); }
+                user_git(&root, &["add", "-A"])?;
+                user_git(&root, &["commit", "-m", &arg])
+            }
+            "switch" => {
+                // A remote branch ("origin/x") becomes a local one that tracks it.
+                let local = arg.split_once('/').filter(|_| user_git(&root, &["show-ref", "--verify", "--quiet", &format!("refs/remotes/{arg}")]).is_ok()).map(|(_, b)| b.to_string()).unwrap_or(arg.clone());
+                valid_branch(&root, &local)?;
+                user_git(&root, &["switch", &local]).map_err(|e| if e.contains("would be overwritten") {
+                    "You have changes that the other branch would overwrite. Commit or stash them first.".to_string()
+                } else { e })
+            }
+            "create" => { valid_branch(&root, &arg)?; user_git(&root, &["switch", "-c", &arg]) }
+            "stash" => user_git(&root, &["stash", "push", "--include-untracked", "-m", "Stashed from Fawn"]),
+            "stash-pop" => user_git(&root, &["stash", "pop"]),
+            "undo-commit" => user_git(&root, &["reset", "--soft", "HEAD~1"]),
+            _ => Err("Unknown git action.".into()),
+        }
+    }).await.map_err(|e| e.to_string())?
 }

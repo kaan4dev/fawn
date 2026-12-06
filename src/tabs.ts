@@ -727,7 +727,7 @@ export class Tabs {
         const next = nextAt(s.at, s.repeat, now);
         if (next === null) t.schedule = t.schedule.filter((x) => x !== s);
         else s.at = next;
-        const why = when === "missed" ? "late" : this.effectiveKind(t) !== s.kind ? "not-running" : "";
+        const why = when === "missed" ? "late" : t.kind !== s.kind ? "not-running" : ""; // t.kind: what really runs now
         this.enqueueScheduled(t, s, !why, meant);
         this.onScheduled(t, s, why);
       }

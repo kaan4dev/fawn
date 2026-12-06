@@ -821,3 +821,8 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .queue .qsched .qnum { color: var(--muted); }
 .queue .qsched .pbtn.small { flex: none; font-size: 11px; padding: 2px 8px; margin-top: 1px; visibility: hidden; }
 .queue .qsched li:hover .pbtn.small { visibility: visible; }
+
+/* ---------- toast: what a ⌘K action did ---------- */
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 8px); max-width: min(560px, 80vw); padding: 8px 14px; border-radius: 9px; background: rgba(43,44,49,.97); color: var(--text); font-size: 12px; line-height: 1.45; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 10px 30px rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 50; white-space: pre-wrap; }
+#toast.on { opacity: 1; transform: translate(-50%, 0); }
+#toast.error { box-shadow: 0 0 0 1px rgba(232,119,111,.45), 0 10px 30px rgba(0,0,0,.4); }

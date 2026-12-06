@@ -472,7 +472,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     return parts.join(", ");
   }
 
-  function queue(t: Tab | null = tabs.active) {
+  function queue(t: Tab | null = tabs.active, schedule = false) {
     if (!t) return;
     d.showCustom(`queue:${t.key}`, `Task queue`, "Each task is sent when the agent finishes the previous one", (host) => {
       host.classList.add("queue");
@@ -718,6 +718,7 @@ Write tests for {{what}}. Use the test setup the project already has and run the
       });
       draw();
       input.focus();
+      if (schedule) clock.click();
       redrawQueue = () => { if (!host.isConnected) redrawQueue = null; else if (!dragging) draw(); };
     });
   }

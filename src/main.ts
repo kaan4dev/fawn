@@ -15,7 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { settings, update as updateSettings, onSettings, reset as resetSettings } from "./settings";
+import { settings, update as updateSettings, onSettings, reset as resetSettings, type Settings } from "./settings";
 import { createPanels } from "./panels";
 import { describe as describeWhen } from "./schedulelib";
 import { detectChoices, validChoice, relTo, rankFiles } from "./phonelib";
@@ -345,7 +345,7 @@ async function addProject() {
 async function showPreview(path: string | null) {
   if (path !== preview.path && !(await preview.confirmLeave())) return;
   app.classList.toggle("no-preview", !path);
-  if (path) rememberOpen(path);
+  if (path) { rememberOpen(path); if (path.startsWith("/")) rememberFile(path); }
   tree.select(path);
   if (path === preview.path) return;
   if (!path) preview.clear();
@@ -882,6 +882,12 @@ function findFile() {
         fileCache = { root, at: Date.now(), files: await invoke<string[]>("list_files", { root }) };
       }
       const cut = root.length + 1;
+      if (!q) {
+        // Nothing typed yet: what you opened lately in this project, then the rest.
+        const recent = recentFiles().filter((p) => p.startsWith(root + "/")).slice(0, 15);
+        const rest = fileCache.files.filter((p) => !recent.includes(p)).slice(0, 80);
+        return [...recent, ...rest].map((p) => { const rel = p.slice(cut); return { label: rel.slice(rel.lastIndexOf("/") + 1), detail: [dirOfRel(rel), recent.includes(p) ? "recent" : ""].filter(Boolean).join(" · "), run: () => tree.onFile(p) }; });
+      }
       return fileCache.files
         .map((p) => { const rel = p.slice(cut); return { p, rel, score: palette.fuzzy(q, rel, rel.lastIndexOf("/") + 1) }; })
         .filter((x) => x.score > 0)
@@ -958,8 +964,138 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { if (e.key === "Control") tabs.endCycle(); });
 addEventListener("blur", () => tabs.endCycle());
 
+
+// ---------- recent files (⌘K, ⌘O) ----------
+const RECENT_KEY = "fawn-recent-files";
+function recentFiles(): string[] { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch { return []; } }
+function rememberFile(path: string) {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recentFiles().filter((p) => p !== path)].slice(0, 60)));
+}
+const relIn = (root: string, p: string) => (p.startsWith(root + "/") ? p.slice(root.length + 1) : tilde(p));
+const dirOfRel = (rel: string) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
+
+// ---------- a short message at the bottom of the window ----------
+let toastTimer = 0;
+function toast(text: string, kind: "" | "error" = "", ms = 3500) {
+  let el = document.getElementById("toast");
+  if (!el) { el = document.createElement("div"); el.id = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+  el.textContent = text;
+  el.className = "on " + kind;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el!.classList.remove("on"), kind === "error" ? 8000 : ms);
+}
+
+// ---------- git from ⌘K ----------
+async function gitRun(action: string, done: string, arg?: string) {
+  const ws = tabs.activeWs;
+  const busy: Record<string, string> = { pull: "Pulling…", push: "Pushing…", fetch: "Fetching…" };
+  if (busy[action]) toast(busy[action], "", 60000);
+  try {
+    const out = await invoke<string>("git_run", { root: ws.root, action, arg: arg ?? null });
+    toast(done || out.trim().split("\n").pop() || "Done.");
+    void refreshGit();
+  } catch (e) { toast(String(e), "error"); }
+}
+function gitCommitPrompt() {
+  const n = tree.git.size;
+  palette.openPrompt({
+    placeholder: "Commit message", multiline: false,
+    hint: `Enter commits all ${n} change${n === 1 ? "" : "s"} in ${tabs.activeWs.name}${gitBranch ? ` on ${gitBranch}` : ""}.`,
+    onSubmit: (msg) => { if (msg.trim()) void gitRun("commit-all", "Committed.", msg.trim()); },
+    onClose: () => tabs.active?.term.focus(),
+  });
+}
+async function gitBranches() {
+  const out = await invoke<string>("git_run", { root: tabs.activeWs.root, action: "branches", arg: null }).catch((e) => { toast(String(e), "error"); return null; });
+  if (out === null) return;
+  const all = out.split("\n").map((x) => x.trim()).filter((b) => b && !b.endsWith("/HEAD") && b !== "origin");
+  const local = new Set(all.filter((b) => !b.includes("/") || !all.includes(b.split("/").slice(1).join("/"))));
+  // A remote branch that also exists locally is listed once, as the local one.
+  const names = all.filter((b) => { const [r, ...rest] = b.split("/"); return !(rest.length && r === "origin" && all.includes(rest.join("/"))); });
+  palette.openList({
+    placeholder: `Switch branch${gitBranch ? ` (now on ${gitBranch})` : ""}`,
+    empty: "No branch matches.",
+    onClose: () => tabs.active?.term.focus(),
+    items: (q) => names
+      .map((b) => ({ b, score: palette.fuzzy(q, b, 0) }))
+      .filter((x) => x.score > 0)
+      .sort((a, c) => (q ? c.score - a.score : 0))
+      .map(({ b }) => ({ label: b, detail: b === gitBranch ? "current" : local.has(b) ? "" : "remote", run: () => { if (b !== gitBranch) void gitRun("switch", `Switched to ${b.replace(/^origin\//, "")}.`, b); } })),
+  });
+}
+function gitCommands(): Cmd[] {
+  if (!gitBranch && !repoWeb && !tree.git.size) return [];
+  const n = tree.git.size;
+  return [
+    { label: n ? `Git: Commit All ${n} Change${n === 1 ? "" : "s"}…` : "Git: Commit…", also: "save kaydet commit", when: () => n > 0, run: () => gitCommitPrompt() },
+    { label: "Git: Push", also: "gönder upload publish", run: () => void gitRun("push", "Pushed.") },
+    { label: "Git: Pull", also: "çek download update güncelle", run: () => void gitRun("pull", "Up to date with the remote.") },
+    { label: "Git: Fetch", run: () => void gitRun("fetch", "Fetched.") },
+    { label: "Git: Switch Branch…", also: "dal checkout", run: () => void gitBranches() },
+    { label: "Git: New Branch…", also: "dal create", run: () => palette.openPrompt({ placeholder: "New branch name", hint: `Starts from ${gitBranch ?? "the current commit"}; your changes come along.`, multiline: false, onSubmit: (b) => { if (b.trim()) void gitRun("create", `Created and switched to ${b.trim()}.`, b.trim()); }, onClose: () => tabs.active?.term.focus() }) },
+    { label: "Git: Stash Changes", also: "sakla", when: () => n > 0, run: () => void gitRun("stash", "Changes stashed. Apply Last Stash brings them back.") },
+    { label: "Git: Apply Last Stash", also: "pop", run: () => void gitRun("stash-pop", "Stash applied.") },
+    { label: "Git: Undo Last Commit (Keep Changes)", also: "geri al reset", run: async () => {
+      if (await ask("The last commit is removed; its changes stay in your files, ready to commit again. If you already pushed it, the remote still has it.", { title: "Undo last commit?", okLabel: "Undo Commit", cancelLabel: "Cancel" })) void gitRun("undo-commit", "Last commit undone. Its changes are still in your files.");
+    } },
+    ...(gitBranch ? [{ label: "Git: Copy Branch Name", run: () => { void navigator.clipboard.writeText(gitBranch!); toast(`Copied ${gitBranch}.`); } }] : []),
+  ];
+}
+
+// ---------- terminal and settings commands for ⌘K ----------
+function terminalCommands(t: Tab | null, ws: Workspace): Cmd[] {
+  if (!t) return [];
+  const kind = tabs.effectiveKind(t);
+  const agentName = kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : "";
+  const plain = () => { const b = t.term.buffer.active; const out: string[] = []; for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? ""); return out.join("\n").replace(/\n+$/, "\n"); };
+  return [
+    { label: "Rename Terminal…", also: "isim name", run: () => palette.openPrompt({ placeholder: "Terminal name (empty: automatic)", hint: "Enter renames this terminal.", multiline: false, value: t.name ?? "", onSubmit: (v) => tabs.renameTab(t, v), onClose: () => t.term.focus() }) },
+    { label: "Duplicate Terminal", also: "copy clone", run: () => void tabs.duplicate(t) },
+    { label: "Close Other Terminals", when: () => tabs.wsTabs(ws).length > 1, run: async () => { if (await ask(`Close the other ${tabs.wsTabs(ws).length - 1} terminals in ${ws.name}?`, { title: "Close other terminals?", okLabel: "Close", cancelLabel: "Cancel" })) tabs.closeOthers(t); } },
+    { label: "Move Terminal to Project…", when: () => tabs.workspaces.length > 1, run: () => palette.openList({
+      placeholder: "Move this terminal to", empty: "No project matches.", onClose: () => t.term.focus(),
+      items: (q) => tabs.workspaces.filter((w) => w !== t.ws && palette.fuzzy(q, w.name, 0) > 0).map((w) => ({ label: w.name, detail: tilde(w.root), run: () => tabs.moveToWs(t, w) })),
+    }) },
+    ...(agentName ? [{ label: `${agentName}: Restart in This Terminal (Continue Session)`, also: "reload yeniden", run: async () => { await closeTab(t); if (!tabs.tabs.includes(t)) void tabs.goAI(kind, true, ws, "continue"); } }] : []),
+    { label: "Stop What Is Running (⌃C)", also: "interrupt kill cancel durdur", run: () => { void invoke("pty_write", { id: t.ptyId, data: "\x03" }); t.term.focus(); } },
+    { label: "Copy All Terminal Text", also: "output", run: () => { void invoke("clipboard_write", { text: plain() }); toast("Copied the whole terminal."); } },
+    { label: "Scroll to Top", run: () => t.term.scrollToTop() },
+    { label: "Scroll to Bottom", run: () => t.term.scrollToBottom() },
+    { label: "Copy Working Folder Path", also: "cwd pwd", run: () => { void navigator.clipboard.writeText(t.cwd); toast(`Copied ${tilde(t.cwd)}.`); } },
+    { label: "Open Working Folder in Finder", also: "reveal", run: () => invoke("open_external", { path: t.cwd }) },
+    ...(preview.path?.startsWith("/") ? [{ label: "New Terminal in the Previewed File's Folder", run: () => void tabs.open(preview.path!.slice(0, preview.path!.lastIndexOf("/")) || "/") }] : []),
+    ...tabs.workspaces.filter((w) => w !== ws).map((w) => ({ label: `Go to Project: ${w.name}`, also: "switch", run: () => tabs.switchWs(w) })),
+  ];
+}
+const TOGGLES: [keyof Settings, string, string][] = [
+  ["notifications", "Notifications", "bildirim"],
+  ["smartCopy", "Smart Copy (Rejoin Wrapped Lines)", "kopyala"],
+  ["copyOnSelect", "Copy on Select", "kopyala"],
+  ["cursorBlink", "Blinking Cursor", "imleç"],
+  ["confirmQuit", "Ask Before Quitting", "çıkış"],
+  ["appleNotes", "Mirror Notes to Apple Notes", "notlar"],
+  ["gitPanel", "Git Changes Row", "git"],
+  ["promptLibrary", "Prompt Library", "istem"],
+  ["autoVenv", "Activate .venv in New Terminals", "python"],
+  ["catchOpen", "Show Files Agents Open in the Preview", "önizleme"],
+  ["plainClickFiles", "Open File Links with a Plain Click", "tıkla link"],
+  ["dataPanel", "Data Panel (SQL)", "veri"],
+];
+function settingCommands(): Cmd[] {
+  const list: Cmd[] = TOGGLES.map(([k, name, also]) => {
+    const on = settings[k] as boolean;
+    return { label: `${on ? "Turn Off" : "Turn On"} ${name}`, also: `setting ayar ${also}`, run: () => { updateSettings({ [k]: !on } as Partial<Settings>); toast(`${name}: ${on ? "off" : "on"}.`); } };
+  });
+  if (settings.phone) list.push({ label: `${settings.phoneNotify ? "Turn Off" : "Turn On"} iMessage When an Agent Finishes`, also: "setting phone telefon", run: () => updateSettings({ phoneNotify: !settings.phoneNotify }) });
+  for (const c of ["bar", "block", "underline"] as const) if (settings.cursorStyle !== c) list.push({ label: `Cursor Style: ${c[0].toUpperCase() + c.slice(1)}`, also: "setting imleç", run: () => updateSettings({ cursorStyle: c }) });
+  for (const h of [1, 2, 4, 8]) list.push({ label: `Keep the Mac Awake for ${h} Hour${h === 1 ? "" : "s"}`, also: "uyku sleep caffeinate uyanık", run: () => void keepAwake(h * 60).then(() => toast(`The Mac stays awake for ${h} hour${h === 1 ? "" : "s"}.`)) });
+  if (settings.remote) list.push({ label: "Turn Off Phone Control", also: "telefon", run: () => void stopRemote() });
+  return list;
+}
+
 // ---------- command palette (⌘K): every action in one searchable list ----------
-interface Cmd { label: string; keys?: string; when?: () => boolean; run: () => void }
+/** `also`: other words that find it (synonyms, Turkish), never shown. */
+interface Cmd { label: string; keys?: string; also?: string; when?: () => boolean; run: () => void }
 function commands(): Cmd[] {
   const t = tabs.active;
   const ws = tabs.activeWs;
@@ -981,7 +1117,8 @@ function commands(): Cmd[] {
     { label: "Ask Claude and Codex Together…", keys: "⌘⇧Enter", run: () => askBothPrompt() },
     { label: "Prompt Library…", keys: "⌘;", when: () => settings.promptLibrary, run: () => void panels.prompts() },
     { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },
-    { label: "Task Queue", keys: "⌘⇧L", run: () => panels.queue() },
+    { label: "Task Queue", keys: "⌘⇧L", also: "görev sıra", run: () => panels.queue() },
+    { label: "Schedule a Task…", also: "zamanla saat timer cron later", when: () => !!t, run: () => panels.queue(t, true) },
     { label: "To-dos", keys: "⌘⇧E", run: () => panels.todos() },
     { label: "Running Processes and Memory", run: () => panels.procs() },
     { label: "Save Quick Command…", run: () => saveCommandPrompt() },
@@ -1018,19 +1155,57 @@ function commands(): Cmd[] {
     { label: "Check for Updates…", run: () => void checkForUpdate(true) },
     { label: "Fawn on GitHub", run: () => openUrl("https://github.com/kaan4dev/fawn") },
     ...(DONATE_URL ? [{ label: "Buy Me a Coffee", run: () => openUrl(DONATE_URL) }] : []),
+    { label: "Open Recent File…", keys: "⌘O", also: "son dosya", run: () => findFile() },
+    ...gitCommands(),
+    ...terminalCommands(t, ws),
+    ...settingCommands(),
   ];
   return list.filter((c) => !c.when || c.when());
 }
+/** Commands you ran from ⌘K, most recent first: they lead the list when nothing is typed. */
+const USED_KEY = "fawn-palette-used";
+function usedCommands(): string[] { try { return JSON.parse(localStorage.getItem(USED_KEY) || "[]"); } catch { return []; } }
+function noteUsed(label: string) { localStorage.setItem(USED_KEY, JSON.stringify([label, ...usedCommands().filter((l) => l !== label)].slice(0, 30))); }
+/** Files for ⌘K: what the agent just changed, then what you opened lately (this project first). */
+function paletteFiles(): palette.PItem[] {
+  const ws = tabs.activeWs, t = tabs.active;
+  const changed = t?.lastRun?.files ?? [];
+  const agent = t ? (tabs.effectiveKind(t) === "codex" ? "Codex" : "Claude") : "the agent";
+  const seen = new Set<string>();
+  const item = (p: string, why: string): palette.PItem => {
+    const rel = relIn(ws.root, p);
+    return { label: `Open ${rel.slice(rel.lastIndexOf("/") + 1)}`, detail: [dirOfRel(rel), why].filter(Boolean).join(" · "), run: () => tree.onFile(p) };
+  };
+  const out: palette.PItem[] = [];
+  for (const p of changed) if (!seen.has(p)) { seen.add(p); out.push(item(p, `changed by ${agent}`)); }
+  const recent = recentFiles();
+  for (const p of [...recent.filter((x) => x.startsWith(ws.root + "/")), ...recent]) if (!seen.has(p)) { seen.add(p); out.push(item(p, "recent")); }
+  return out;
+}
 function commandPalette() {
   palette.openList({
-    placeholder: "Type a command",
-    empty: "No command matches.",
+    placeholder: "Type a command or a file name",
+    empty: "No command or recent file matches. ⌘O searches every file.",
     onClose: () => tabs.active?.term.focus(),
-    items: (q) => commands()
-      .map((c) => ({ c, score: palette.fuzzy(q, c.label, 0) }))
-      .filter((x) => x.score > 0)
-      .sort((a, b) => (q ? b.score - a.score : 0))
-      .map(({ c }) => ({ label: c.label, detail: c.keys ?? "", run: c.run })),
+    items: (q) => {
+      const used = usedCommands();
+      const cmds = commands().map((c) => {
+        const run = () => { noteUsed(c.label); c.run(); };
+        let score = palette.fuzzy(q, c.label, 0);
+        // Hidden words count too, a bit less than the label.
+        if (q && c.also) score = Math.max(score, palette.fuzzy(q, c.also, 0) * 0.9);
+        const u = used.indexOf(c.label);
+        if (q && score > 0 && u >= 0) score += Math.max(0, 3 - u * 0.2);
+        return { item: { label: c.label, detail: c.keys ?? (u >= 0 && u < 5 && !q ? "recent" : ""), run }, score, u };
+      }).filter((x) => x.score > 0);
+      if (!q) {
+        // Recently used first, then everything in its usual order.
+        const recent = cmds.filter((x) => x.u >= 0 && x.u < 5).sort((a, b) => a.u - b.u);
+        return [...recent, ...cmds.filter((x) => !recent.includes(x))].map((x) => x.item);
+      }
+      const files = paletteFiles().map((f) => ({ item: f, score: palette.fuzzy(q, f.label.slice(5), 0) * 0.95, u: -1 })).filter((x) => x.score > 0).slice(0, 12);
+      return [...cmds, ...files].sort((a, b) => b.score - a.score).map((x) => x.item);
+    },
   });
 }
 

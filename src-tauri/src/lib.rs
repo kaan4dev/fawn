@@ -126,6 +126,7 @@ pub fn run() {
             phonefs::phone_read,
             web::frame_check,
             web::open_web_window,
+            git::git_run,
             fs::read_text,
             fs::open_external,
             fs::reveal_in_finder,

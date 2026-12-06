@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+⌘K does much more:
+- Recently used commands come first; typing also finds files the agent just changed and files you opened lately. Commands also answer to other words, some Turkish ("dal", "kaydet", "uyanık").
+- Git: Commit All Changes (you write the message), Push (publishes a new branch), Pull, Fetch, Switch Branch (local and remote, newest first), New Branch, Stash Changes, Apply Last Stash, Undo Last Commit (keeps the changes), Copy Branch Name. What happened shows at the bottom of the window.
+- Terminal: Rename, Duplicate, Close Others, Move to Project, Restart Claude or Codex (continuing the session), Stop What Is Running (⌃C), Copy All Terminal Text, Scroll to Top or Bottom, Copy or open the working folder, New Terminal in the previewed file's folder, Go to Project.
+- Settings: turn notifications, smart copy, copy on select, Apple Notes, the git row, the prompt library, .venv activation, the data panel and more on or off; cursor style; keep the Mac awake for 1, 2, 4 or 8 hours; turn off phone control.
+- Schedule a Task… opens the task queue with the clock ready.
+- ⌘O lists the files you opened lately in the project before you type.
+
 - Scheduled tasks: in the task queue, the clock next to Add sends a task at a time you choose: once, every day, every weekday or every week. At that time it joins the queue as the next task and goes out as soon as the agent is free; a paused queue pauses again after it. If the Mac was asleep or Fawn closed for more than an hour past the time, or the agent is not running, it waits in the queue and you are told. Scheduled tasks are listed in the queue (Send Now, remove) and on the phone.
 - Phone: a line drawn across the terminal (Claude's input box) is one line the width of the phone, no longer several lines of dashes.
 
