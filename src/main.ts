@@ -769,6 +769,14 @@ const syncCollapse = () => {
 $("btn-collapse").onclick = () => void tree.toggleAll();
 tree.onExpandChange = () => { tabs.save(); syncCollapse(); };
 tree.onFile = (p) => previewOpen(p);
+tabs.onFileMenu = (p, addToMessage) => popup([
+  { text: "Preview", action: () => previewOpen(p) },
+  { text: "Open in Default App", action: () => void openExternal(p) },
+  { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: p }) },
+  null,
+  { text: "Copy Path", action: () => navigator.clipboard.writeText(p) },
+  { text: "Add to Message", action: addToMessage },
+]);
 tree.onInsert = (p) => tabs.insert(quotePath(p) + " ");
 tree.onContext = async (_e, p, dir) => {
   const conv = dir ? [] : await import("./convert").then((m) => m.targets(p)).catch(() => []);

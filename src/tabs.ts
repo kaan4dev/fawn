@@ -614,6 +614,8 @@ export class Tabs {
         keys: (data) => { this.answered(t); void invoke("pty_write", { id: t.ptyId, data }); },
         start: () => void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", t.session ? { session: t.session } : "continue") + "\r" }),
         openFile: (path, line) => this.onFileLink(path.startsWith("~/") ? homeDir + path.slice(1) : path, line ?? 0),
+        fileMenu: (path, add) => this.onFileMenu(path, add),
+        home: () => homeDir,
         openUrl: (url) => this.onLink(url, true),
         showTerminal: () => void this.setView(t, "terminal", true),
       });
@@ -941,6 +943,8 @@ export class Tabs {
   onLink: (url: string, external: boolean) => void = () => {};
   onSearchResults: (t: Tab, index: number, count: number) => void = () => {};
   onFileLink: (path: string, line: number) => void = () => {};
+  /** Right-click on a file in a chat. */
+  onFileMenu: (path: string, addToMessage: () => void) => void = () => {};
 
   applySettings() {
     for (const t of this.tabs) {

@@ -41,6 +41,9 @@ export interface ChatHost {
   keys(data: string): void;
   start(): void;
   openFile(path: string, line?: number): void;
+  /** Right-click on a file in the chat: Preview, Reveal in Finder, Copy Path… */
+  fileMenu(path: string, addToMessage: () => void): void;
+  home(): string;
   openUrl(url: string): void;
   showTerminal(): void;
 }
@@ -123,12 +126,32 @@ export class ChatView {
     composer.append(this.input, bar);
     this.el.append(this.scroller, composer);
     this.el.addEventListener("click", (e) => {
+      const r = (e.target as HTMLElement).closest<HTMLElement>(".chat-reveal");
+      if (r) { e.preventDefault(); e.stopPropagation(); void invoke("reveal_in_finder", { path: this.abs(r.dataset.reveal!) }); return; }
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-path]");
-      if (a) { e.preventDefault(); this.host.openFile(a.dataset.path!, Number(a.dataset.line ?? 0)); }
+      if (a && a.dataset.path) { e.preventDefault(); this.host.openFile(this.abs(a.dataset.path), Number(a.dataset.line ?? 0)); }
+    });
+    this.el.addEventListener("contextmenu", (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>("[data-path]");
+      if (!a?.dataset.path) return;
+      e.preventDefault();
+      const path = this.abs(a.dataset.path);
+      this.host.fileMenu(path, () => {
+        const q = /[\s'"\\$`]/.test(path) ? `'${path.replace(/'/g, "'\\''")}'` : path;
+        this.input.value = (this.input.value && !/\s$/.test(this.input.value) ? this.input.value + " " : this.input.value) + q + " ";
+        this.autosize(); this.input.focus();
+      });
     });
   }
 
   focus() { this.input.focus(); }
+
+  /** A path as written in the chat (~/x, relative to the project, absolute) as an absolute one. */
+  private abs(p: string): string {
+    if (p.startsWith("~/")) return this.host.home() + p.slice(1);
+    if (p.startsWith("/")) return p;
+    return this.host.cwd().replace(/\/$/, "") + "/" + p.replace(/^\.\//, "");
+  }
 
   /** Something was typed into Claude from outside the chat (a quick command): look sooner. */
   poke() { this.fastUntil = performance.now() + 8000; void this.tick(true); }
@@ -309,6 +332,7 @@ export class ChatView {
         this.settle(it.text, false);
         const b = el("div", "chat-user");
         b.textContent = it.text;
+        void this.linkPaths(b);
         if (it.images) b.append(el("span", "chat-chip", it.images === 1 ? "1 image" : `${it.images} images`));
         this.feed.append(b);
         break;
@@ -318,7 +342,7 @@ export class ChatView {
         const d = el("div", "chat-md md");
         d.innerHTML = await safeHtml(await marked.parse(it.text));
         neuterLinks(d, (url) => this.host.openUrl(url));
-        this.linkPaths(d);
+        void this.linkPaths(d);
         this.feed.append(d);
         break;
       }
@@ -331,25 +355,61 @@ export class ChatView {
     }
   }
 
-  /** Inline code that is an absolute path opens in the preview. */
-  private linkPaths(root: HTMLElement) {
+  /**
+   * Files mentioned in a message become links (click: preview, right-click: Reveal in Finder…):
+   * code spans that look like a path (absolute, ~/ or relative to the project) and absolute or
+   * ~/ paths in plain text. Only paths that exist are linked.
+   */
+  private async linkPaths(root: HTMLElement) {
+    const found: { node: HTMLElement | Text; raw: string; line?: string; start?: number }[] = [];
     for (const c of root.querySelectorAll("code")) {
       if (c.closest("pre")) continue;
-      const m = c.textContent?.match(/^(\/[^\s:]+|~\/[^\s:]+)(?::(\d+))?$/);
-      if (!m) continue;
-      c.dataset.path = m[1]; if (m[2]) c.dataset.line = m[2];
-      c.classList.add("chat-link");
+      const m = c.textContent?.trim().match(/^((?:~\/|\/|\.\/)?[\w@.+\-]+(?:\/[\w@.+\- ]+)*\/?[\w@.+\-]*\.?[\w-]*)(?::(\d+))?$/);
+      if (m && (m[1].includes("/") || /\.[A-Za-z0-9]{1,8}$/.test(m[1]))) found.push({ node: c, raw: m[1], line: m[2] });
     }
+    // Plain text: '/quoted path with spaces', /abs/path or ~/path, up to whitespace or punctuation.
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("code, a, pre, .chat-link") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    const RE = /'((?:\/|~\/)[^'\n]+)'|((?:~\/|\/(?:Users|tmp|private|var|Volumes|Applications|opt)\/)[^\s'"`<>()\[\]]*[^\s'"`<>()\[\].,;:!?])/g;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      for (const m of (n.textContent ?? "").matchAll(RE)) found.push({ node: n as Text, raw: m[1] ?? m[2], start: m.index! + (m[1] ? 1 : 0) });
+    }
+    if (!found.length) return;
+    const kinds = await invoke<number[]>("paths_exist", { paths: found.slice(0, 120).map((f) => this.abs(f.raw)) }).catch(() => [] as number[]);
+    // Text nodes are split from the end so earlier offsets stay valid.
+    found.slice(0, 120).map((f, i) => ({ ...f, ok: kinds[i] > 0 })).reverse().forEach((f) => {
+      if (!f.ok) return;
+      if (f.node instanceof HTMLElement) {
+        f.node.dataset.path = f.raw; if (f.line) f.node.dataset.line = f.line;
+        f.node.classList.add("chat-link");
+        f.node.title = `${this.abs(f.raw)}\nClick to preview · right-click for Reveal in Finder`;
+      } else {
+        const t = f.node as Text;
+        const after = t.splitText(f.start!);
+        after.splitText(f.raw.length);
+        const span = el("span", "chat-link chat-path", f.raw);
+        span.dataset.path = f.raw;
+        span.title = `${this.abs(f.raw)}\nClick to preview · right-click for Reveal in Finder`;
+        after.replaceWith(span);
+      }
+    });
   }
 
   private card(iconName: string, verb: string, subject: string, path = ""): { card: HTMLElement; head: HTMLElement; stat: HTMLElement } {
     const card = el("div", "chat-card");
     const head = el("div", "chat-head");
     const subj = el("span", "chat-subj", subject);
-    if (path) { subj.dataset.path = path; subj.classList.add("chat-link"); subj.title = path; }
+    if (path) { subj.dataset.path = path; subj.classList.add("chat-link"); subj.title = `${path}\nClick to preview · right-click for more`; }
     const stat = el("span", "chat-stat");
     head.innerHTML = icon(iconName, 13);
-    head.append(el("span", "chat-verb", verb), subj, stat);
+    head.append(el("span", "chat-verb", verb), subj);
+    if (path) {
+      const r = el("button", "chat-reveal");
+      r.innerHTML = icon("reveal", 12);
+      r.title = "Reveal in Finder";
+      r.dataset.reveal = path;
+      head.append(r);
+    }
+    head.append(stat);
     card.append(head);
     return { card, head, stat };
   }

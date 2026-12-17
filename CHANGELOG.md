@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.3
+
+- Files in the chat: right-click a file named in a message or a card for Preview, Open in Default App, Reveal in Finder, Copy Path and Add to Message. Pointing at a card's file shows a Finder button. Click still previews it.
+- More file names become links: paths relative to the project (`src/chat.ts`), ~/ paths, and absolute or quoted paths in plain text, in Claude's replies and in your own messages. Only files that exist are linked.
+
 ## 0.17.2
 
 - Quick commands work in the chat view. Commands that open a panel in Claude's terminal (/usage, /model, /config, /status…) now show that panel in the chat, with Close (Esc) and Show terminal; before, nothing appeared and the next message went into the panel. A message written while a panel is open closes it first, then goes to Claude. Commands like /park and /clear showed already; the chat now looks for their result right away.

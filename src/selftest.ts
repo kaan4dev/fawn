@@ -199,6 +199,26 @@ async function commands(tabs: Tabs, dir: string, note: (w: string, e?: Record<st
         note("usage panel closed", { ok: !!(await until(() => !el.querySelector(".chat-panel"), 5000)) });
       }
     }
+    // Files named in a reply become links: click previews, right-click opens the file menu.
+    const menuCalls: string[] = [], opened: string[] = [];
+    tabs.onFileMenu = (p) => menuCalls.push(p);
+    const prevOpen = tabs.onFileLink;
+    tabs.onFileLink = (p) => opened.push(p);
+    {
+      const input = el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+      input.value = `Reply with exactly this line and nothing else: See \`hello.txt\` and ${dir}/hello.txt for details.`;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const links = await until(() => { const l = [...el.querySelectorAll<HTMLElement>(".chat-md .chat-link")]; return l.length >= 2 ? l : null; }, 40000);
+      note("file links in a reply", { count: links?.length ?? 0, paths: links?.map((l) => l.dataset.path) });
+      if (links) {
+        links[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        links[1].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        await sleep(200);
+        note("right-click and click on a file", { menuFor: menuCalls, previewed: opened });
+      }
+    }
+    tabs.onFileLink = prevOpen;
+
     // A message written while a panel is open: the panel closes and the message arrives.
     tabs.send("/usage");
     await until(() => el.querySelector(".chat-panel"), 6000);
