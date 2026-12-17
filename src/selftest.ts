@@ -118,6 +118,44 @@ export async function run(tabs: Tabs) {
     await sleep(1500);
     const ok6 = await roundTrip("restarted", "6 message while Claude is not running");
     note("6 shell untouched", { ok: !/command not found: Reply/.test(allText(t)), delivered: ok6 });
+
+    // 7. Images: paste one (the test put a picture on the clipboard), ask what it says.
+    await quiet();
+    input.focus(); input.value = "";
+    let how = "paste event";
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], "x.png", { type: "image/png" }));
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    } catch { how = "no paste event"; }
+    let pasted = await until(() => /pasted-[^ ]+\.png/.test(input.value), 6000);
+    if (!pasted) {
+      how += " (fell back to clipboard_image)";
+      const p = await invoke<string>("clipboard_image").catch((e) => "ERR " + e);
+      input.value = p + " ";
+      pasted = /pasted-[^ ]+\.png/.test(p);
+    }
+    note("7 image pasted into the box", { ok: !!pasted, how, box: input.value.slice(-80) });
+    if (pasted) {
+      input.value += "What is the big heading at the top of this image? Reply with just the heading.";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const r = await until(() => replies().some((x) => /weekly/i.test(x)), 60000);
+      note("7 Claude read the pasted image", { ok: !!r, lastUser: el.querySelector(".chat-feed > .chat-user:last-of-type")?.textContent?.slice(0, 120), lastReply: replies().slice(-1)[0]?.slice(0, 120) });
+    }
+
+    // 8. A file dropped on the chat (main.ts hands Finder drops on the chat to its box).
+    await quiet();
+    input.value = "";
+    input.dispatchEvent(new CustomEvent("fawn:drop", { detail: ["/tmp/fawn-render/txt1.png"] }));
+    const dropped = await until(() => /txt1\.png/.test(input.value), 5000);
+    note("8 dropped file goes into the box", { ok: !!dropped, box: input.value.slice(-80) });
+    if (dropped) {
+      input.value += "What is the big heading at the top of this image? Reply with just the heading.";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const n = replies().length;
+      const r = await until(() => replies().length > n && /weekly/i.test(replies().slice(-1)[0] ?? ""), 60000);
+      note("8 Claude read the dropped image", { ok: !!r, lastReply: replies().slice(-1)[0]?.slice(0, 120) });
+    }
   } catch (e) {
     note("error", { error: String(e) });
   }
