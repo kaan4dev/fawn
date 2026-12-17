@@ -151,9 +151,12 @@ export class ChatView {
   /** macOS slows timers in a window that is behind others: catch up the moment Fawn is in front. */
   private static wakeAll = new Set<ChatView>();
   static {
-    const wake = () => { for (const v of ChatView.wakeAll) if (v.visible) void v.tick(true); };
-    addEventListener("focus", wake);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+    // Only in the app's window (unit tests load this module without one).
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+      const wake = () => { for (const v of ChatView.wakeAll) if (v.visible) void v.tick(true); };
+      window.addEventListener("focus", wake);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+    }
   }
 
   /** A path as written in the chat (~/x, relative to the project, absolute) as an absolute one. */

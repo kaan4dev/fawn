@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.17.4
+## 0.17.5
+
+(0.17.4 did not build and was not published; its changes are here.)
 
 - Answer Claude's questions in your own words from the chat. When a question has "Type something", write your answer in the message box and press Enter (or click Write my own answer…); Fawn picks that option, types it and confirms. Options below a divider ("Chat about this") show as buttons too. The question card in the conversation then shows the question and your answer.
 - Messages no longer merge. Sent quickly one after another, the Enter of one could arrive while Claude was still taking it in, so two messages went as one. Messages now go out one at a time, and if a message is still sitting in Claude's box, Enter is pressed again.
