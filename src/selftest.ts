@@ -1,0 +1,128 @@
+/**
+ * End-to-end test of the chat view, for developer builds only (main.ts imports it behind
+ * import.meta.env.DEV, so release builds do not contain it). Runs only when Fawn was started
+ * with FAWN_SELFTEST=/tmp/<folder>: opens a real Claude there, switches it to the chat view and
+ * uses the chat like a person would (typing, Enter, menu buttons), timing what shows up.
+ * Writes /tmp/fawn-selftest.json and quits.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import type { Tabs, Tab } from "./tabs";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(f: () => T, ms: number, step = 50): Promise<T | null> {
+  const end = performance.now() + ms;
+  while (performance.now() < end) { const v = f(); if (v) return v; await sleep(step); }
+  return null;
+}
+
+export async function run(tabs: Tabs) {
+  const dir = await invoke<string | null>("selftest_dir").catch(() => null);
+  if (!dir) return;
+  const t0 = performance.now();
+  const log: Record<string, unknown>[] = [];
+  const note = (what: string, extra: Record<string, unknown> = {}) => log.push({ ms: Math.round(performance.now() - t0), what, ...extra });
+  const rows = (t: Tab, n = 18) => {
+    const b = t.term.buffer.active, out: string[] = [];
+    for (let y = Math.max(0, b.baseY + t.term.rows - n); y < b.baseY + t.term.rows; y++) out.push(b.getLine(y)?.translateToString(true) ?? "");
+    return out.filter((l) => l.trim());
+  };
+  const allText = (t: Tab) => { const b = t.term.buffer.active, out: string[] = []; for (let y = 0; y < b.length; y++) out.push(b.getLine(y)?.translateToString(true) ?? ""); return out.join("\n"); };
+  let tab: Tab | null = null;
+  try {
+    // Permission prompts on, so the test sees a numbered menu as well.
+    localStorage.setItem("fawn.yolo.claude", "off");
+    const ws = tabs.addWorkspace("selftest", dir);
+    const t = await tabs.open(dir, "claude", true, ws, "new");
+    tab = t;
+    await tabs.setView(t, "chat");
+    const el = (await until(() => t.chat?.el, 5000))!;
+    const input = el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+    const users = () => [...el.querySelectorAll(".chat-user:not(.pending)")].map((u) => u.textContent ?? "");
+    const pendingNotes = () => [...el.querySelectorAll(".chat-pending-note")].map((u) => u.textContent ?? "");
+    const replies = () => [...el.querySelectorAll(".chat-md")].map((u) => u.textContent ?? "");
+    const menuBtn = (re: RegExp) => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => re.test(b.textContent ?? ""));
+    const quiet = () => until(() => t.kind === "claude" && performance.now() - t.lastOutput > 1500 && !el.querySelector(".chat-ask"), 30000);
+    const type = (text: string) => {
+      input.focus();
+      input.value = text;
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    };
+    /** Send, then time the early bubble, the transcript's copy and the reply. */
+    const roundTrip = async (word: string, label: string) => {
+      const s = performance.now();
+      type(`Reply with just the word ${word}`);
+      const early = await until(() => el.querySelector(".chat-user.pending") || users().some((u) => u.includes(word)), 2000, 10);
+      const early_ms = Math.round(performance.now() - s);
+      const real = await until(() => users().some((u) => u.includes(word)), 30000);
+      const real_ms = Math.round(performance.now() - s);
+      const reply = await until(() => replies().some((r) => r.toLowerCase().includes(word.toLowerCase())), 60000);
+      note(label, { delivered: !!real, earlyBubble: !!early, early_ms, transcript_ms: real_ms, reply: !!reply, reply_ms: Math.round(performance.now() - s), notes: pendingNotes() });
+      return !!real && !!reply;
+    };
+
+    if (!(await until(() => t.kind === "claude", 30000))) throw new Error("claude did not start");
+
+    // 1. The folder trust question has no numbers: it must show as buttons, and Yes must keep Claude.
+    const trust = await until(() => menuBtn(/trust/i), 20000);
+    note("1 trust menu as buttons", { ok: !!trust, options: [...el.querySelectorAll(".chat-ask-opts button")].map((b) => b.textContent), screen: trust ? undefined : rows(t) });
+    if (trust) {
+      // A message typed while a menu is open must stay in the box (its Enter would answer the menu).
+      type("this should wait");
+      await sleep(400);
+      note("1 typing while menu open", { keptInBox: input.value === "this should wait", claudeStillRunning: t.kind === "claude", state: el.querySelector(".chat-state")?.textContent });
+      input.value = "";
+      trust.click();
+      const gone = await until(() => !el.querySelector(".chat-ask"), 10000);
+      await sleep(3000);
+      note("1 after Yes", { menuGone: !!gone, claudeStillRunning: t.kind === "claude" });
+    }
+    await quiet();
+
+    // 2. One message: early bubble, transcript copy, reply.
+    await roundTrip("one", "2 single message");
+
+    // 3. A permission prompt (numbered). A message typed meanwhile must wait; Yes lets the command run.
+    await quiet();
+    type("Use the Bash tool to run exactly: echo fawn-ok-42 — then reply with its output");
+    const yes = await until(() => menuBtn(/^yes$/i) ?? menuBtn(/^yes/i), 45000);
+    note("3 permission menu", { shown: !!yes, question: el.querySelector(".chat-ask-q")?.textContent, options: [...el.querySelectorAll(".chat-ask-opts button")].map((b) => b.textContent) });
+    if (yes) {
+      type("this should wait");
+      await sleep(400);
+      note("3 typing while menu open", { keptInBox: input.value === "this should wait", state: el.querySelector(".chat-state")?.textContent });
+      input.value = "";
+      yes.click();
+      const ran = await until(() => replies().some((r) => r.includes("fawn-ok-42")), 60000);
+      note("3 after Yes", { commandRan: !!ran });
+    }
+
+    // 4. Three quick messages, as a person sends them.
+    await quiet();
+    const s4 = performance.now();
+    for (const w of ["alpha", "beta", "gamma"]) { type(`Reply with just the word ${w}`); await sleep(600); }
+    const all = await until(() => ["alpha", "beta", "gamma"].every((w) => users().some((u) => u.includes(w))), 90000);
+    const allReplies = await until(() => ["alpha", "beta", "gamma"].every((w) => replies().some((r) => r.toLowerCase().includes(w))), 120000);
+    note("4 three quick messages", { delivered: !!all, replied: !!allReplies, took_ms: Math.round(performance.now() - s4), notes: pendingNotes() });
+
+    // 5. Switch to the terminal and back.
+    await quiet();
+    await tabs.setView(t, "terminal"); await sleep(500); await tabs.setView(t, "chat");
+    await roundTrip("switched", "5 after switching views");
+
+    // 6. Claude not running: a message must start it and arrive, never be typed into the shell.
+    await quiet();
+    await invoke("pty_write", { id: t.ptyId, data: "/exit" }); await sleep(300); await invoke("pty_write", { id: t.ptyId, data: "\r" });
+    const exited = await until(() => t.kind === "shell", 20000);
+    note("6 claude exited", { ok: !!exited });
+    await sleep(1500);
+    const ok6 = await roundTrip("restarted", "6 message while Claude is not running");
+    note("6 shell untouched", { ok: !/command not found: Reply/.test(allText(t)), delivered: ok6 });
+  } catch (e) {
+    note("error", { error: String(e) });
+  }
+  if (tab) note("terminal screen", { screen: rows(tab, 24) });
+  await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
+  if (tab) { await invoke("pty_write", { id: tab.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: tab.ptyId, data: "\x03" }); await sleep(800); }
+  void invoke("quit_app");
+}

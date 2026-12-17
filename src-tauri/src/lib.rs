@@ -38,6 +38,19 @@ fn allowed_navigation(url: &tauri::Url) -> bool {
     }
 }
 
+/// Developer builds only: the folder the end-to-end self-test works in (FAWN_SELFTEST), see src/selftest.ts.
+#[tauri::command]
+fn selftest_dir() -> Option<String> {
+    if !cfg!(debug_assertions) { return None; }
+    std::env::var("FAWN_SELFTEST").ok().filter(|d| d.starts_with("/tmp/") || d.starts_with("/private/tmp/"))
+}
+
+/// Developer builds only: where the self-test writes what it saw.
+#[tauri::command]
+fn selftest_report(text: String) {
+    if cfg!(debug_assertions) && selftest_dir().is_some() { let _ = std::fs::write("/tmp/fawn-selftest.json", text); }
+}
+
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
@@ -188,6 +201,9 @@ pub fn run() {
             servers::stop_server,
             sessions::agent_sessions,
             chat::chat_source,
+            chat::claude_session_id,
+            selftest_dir,
+            selftest_report,
             chat::chat_read,
             sessions::agent_turn,
             sessions::agent_idle,

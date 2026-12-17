@@ -86,6 +86,13 @@ export function gist(reply: string): string {
  * or "" when no menu is open. `lines` are the screen's rows, top to bottom.
  */
 export function screenAsk(lines: string[]): string {
+  const numbered = numberedAsk(lines);
+  if (numbered) return numbered;
+  const m = screenMenu(lines);
+  return m ? (m.question || "Waiting for your choice") : "";
+}
+
+function numberedAsk(lines: string[]): string {
   const rows = lines.map((l) => l.replace(/^[\s│┃|╭╰╮╯]+|[\s│┃|╭╰╮╯]+$/g, "")).filter((l) => l && !/^[─━-]+$/.test(l)).slice(-30);
   const picked = rows.findIndex((l) => /^[❯›>▶→]\s*\d+[.)]\s+\S/.test(l));
   if (picked < 0) return "";
@@ -106,37 +113,65 @@ export interface ScreenMenu {
   question: string;
   /** What the agent wants to do: the lines between the menu's title and its question. */
   detail: string[];
-  /** Numbered options as shown; `n` is the key that picks one. */
-  options: { n: string; label: string; picked: boolean }[];
+  /** The options top to bottom; `picked` is the one the cursor is on. */
+  options: { label: string; picked: boolean }[];
+  /** Options carry numbers ("1. Yes"). Either way they are chosen with the arrow keys and Enter. */
+  numbered: boolean;
 }
 
+/** Words that only a menu's footer or prompt uses, never Claude's message box. */
+const MENU_HINT = /enter to (select|confirm|submit|continue)|esc to (cancel|go back|exit)|to navigate|↑\s*\/?\s*↓|tab to amend|do you want|would you like|proceed\?|allow .*\?/i;
+const MARK = /^(\s*)([❯›▶→>])\s+(\S.*)$/;
+const RULE = (s: string | undefined) => !!s && /[─━]{6,}/.test(s) && /^[\s─━-]+$/.test(s);
+
 /**
- * The open menu on an agent's screen, for the chat view to show as buttons. Same rules as
- * `screenAsk`: numbered options, one marked, and a hint that it is a menu.
+ * The open menu on an agent's screen, numbered ("❯ 1. Yes  2. No") or not ("❯ No, exit
+ * / Yes, I trust this folder"), for the chat view to show as buttons and for the status dot.
+ * `lines` are the screen's rows, top to bottom, with their leading spaces.
  */
 export function screenMenu(lines: string[]): ScreenMenu | null {
-  if (!screenAsk(lines)) return null;
-  const rows = lines.map((l) => l.replace(/^[\s│┃|╭╰╮╯]+|[\s│┃|╭╰╮╯]+$/g, "")).slice(-40);
-  const OPT = /^([❯›>▶→]\s*)?(\d+)[.)]\s+(.+)$/;
-  const last = rows.reduce((a, l, i) => (OPT.test(l) ? i : a), -1);
-  // The options block: numbered rows going up from the last one, blank rows and wrapped text allowed.
-  let first = last;
-  for (let i = last - 1; i >= 0 && last - i < 16; i--) { if (OPT.test(rows[i])) first = i; else if (rows[i] && !/^\s/.test(lines[lines.length - rows.length + i] ?? "")) break; }
-  const options: ScreenMenu["options"] = [];
-  for (let i = first; i <= last; i++) {
-    const m = rows[i].match(OPT);
-    if (m) options.push({ n: m[2], label: plain(m[3]), picked: !!m[1] });
-    else if (rows[i].trim() && options.length) options[options.length - 1].label += " " + plain(rows[i]);
+  const raw = lines.slice(-40).map((l) => l.replace(/^[│┃|]/, " ").replace(/\s*[│┃|]\s*$/, "").replace(/\s+$/, ""));
+  if (!raw.some((l) => MENU_HINT.test(l))) return null;
+  // The cursor row: the last marked row that is not Claude's message box (that one sits between two rules).
+  let at = -1;
+  for (let i = raw.length - 1; i >= 0; i--) {
+    if (!MARK.test(raw[i]) || MENU_HINT.test(raw[i])) continue;
+    if (RULE(raw[i - 1]) || RULE(raw[i + 1])) continue;
+    at = i; break;
   }
+  if (at < 0) return null;
+  const m = raw[at].match(MARK)!;
+  const col = raw[at].indexOf(m[3]);
+  const indent = (l: string) => l.length - l.trimStart().length;
+  const inBlock = (l: string | undefined) => !!l && !!l.trim() && indent(l) >= col && !MENU_HINT.test(l) && !RULE(l);
+  let top = at, bottom = at;
+  while (inBlock(raw[top - 1])) top--;
+  while (inBlock(raw[bottom + 1])) bottom++;
+  const options: ScreenMenu["options"] = [];
+  for (let i = top; i <= bottom; i++) {
+    const text = i === at ? m[3] : raw[i].trim();
+    // A row at the options' column is an option; a deeper one belongs to the option above it.
+    if (i === at || indent(raw[i]) === col || !options.length) options.push({ label: plain(text), picked: i === at });
+  }
+  if (options.length < 2) return null;
+  const numbered = options.every((o) => /^\d+[.)]\s/.test(o.label));
+  if (numbered) for (const o of options) o.label = o.label.replace(/^\d+[.)]\s+/, "");
   // The question: nearest line above ending in "?"; the detail: what sits above it, up to a rule.
   let q = -1;
-  for (let k = first - 1; k >= Math.max(0, first - 8); k--) if (/[?？]$/.test(plain(rows[k]))) { q = k; break; }
+  for (let k = top - 1; k >= Math.max(0, top - 8); k--) if (/[?？]$/.test(plain(raw[k]))) { q = k; break; }
   const detail: string[] = [];
-  for (let k = (q >= 0 ? q : first) - 1; k >= 0 && detail.length < 12; k--) {
-    if (/^[─━-]{3,}$/.test(rows[k].trim())) break;
-    detail.unshift(rows[k]);
+  for (let k = (q >= 0 ? q : top) - 1; k >= 0 && detail.length < 12; k--) {
+    if (RULE(raw[k])) break;
+    detail.unshift(raw[k]);
   }
   while (detail.length && !detail[0].trim()) detail.shift();
   while (detail.length && !detail[detail.length - 1].trim()) detail.pop();
-  return { question: q >= 0 ? plain(rows[q]) : "", detail, options };
+  return { question: q >= 0 ? plain(raw[q]) : "", detail, options, numbered };
+}
+
+/** Keys that move a menu's cursor from the picked option to `index` and choose it. */
+export function menuKeys(m: ScreenMenu, index: number): string[] {
+  const from = Math.max(0, m.options.findIndex((o) => o.picked));
+  const d = index - from;
+  return [...Array(Math.abs(d)).fill(d > 0 ? "\x1b[B" : "\x1b[A"), "\r"];
 }

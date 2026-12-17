@@ -987,3 +987,14 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .pdfv-p .textLayer .markedContent { display: contents; }
 .pdfv-p .textLayer ::selection { background: rgba(80, 120, 255, 0.3); color: transparent; }
 .pdfv-p .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; -webkit-user-select: none; }
+.chat-user-wrap { align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-top: 8px; }
+.chat-user-wrap .chat-user { max-width: 100%; margin-top: 0; }
+.chat-user.pending { opacity: 0.7; }
+.chat-pending-note { font-size: 11px; color: var(--faint); display: flex; gap: 8px; align-items: center; }
+.chat-user-wrap.failed .chat-user { opacity: 1; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
+.chat-user-wrap.failed .chat-pending-note { color: var(--text); }
+.chat-pending-note button { font-size: 11px; color: var(--muted); padding: 1px 7px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--hair); }
+.chat-pending-note button:hover { color: var(--text); background: var(--select); }
+.chat-ask.nudge { animation: chat-nudge 0.4s ease-in-out 2; }
+@keyframes chat-nudge { 50% { box-shadow: inset 0 0 0 2px var(--signal); } }
+.chat-ask-opts button:disabled { opacity: 0.5; }

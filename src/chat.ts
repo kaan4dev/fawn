@@ -9,7 +9,7 @@ import { marked } from "marked";
 import { safeHtml, neuterLinks, escapeHtml } from "./util";
 import { icon } from "./icons";
 import { acceptFiles } from "./attachfield";
-import type { ScreenMenu } from "./reply";
+import { menuKeys, type ScreenMenu } from "./reply";
 
 type Item =
   | { k: "user"; text: string; images: number; ts?: string }
@@ -17,6 +17,7 @@ type Item =
   | { k: "text"; text: string }
   | { k: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { k: "result"; id: string; err: boolean; text: string; patch?: { old: number; new: number; lines: string[] }[]; created?: string[]; total?: number; file?: string }
+  | { k: "queued"; text: string }
   | { k: "end"; ms: number | null }
   | { k: "compact" };
 
@@ -32,6 +33,8 @@ export interface ChatHost {
   /** Last terminal output, performance.now() time: Claude redraws its spinner while it works. */
   lastOutput(): number;
   menu(): ScreenMenu | null;
+  /** The terminal's bottom rows: Claude's spinner line says what it is doing. */
+  rows(): string[];
   send(text: string): void;
   keys(data: string): void;
   start(): void;
@@ -50,6 +53,22 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""):
   if (text) e.textContent = text;
   return e;
 }
+
+/** Claude's spinner line ("✻ Thinking… (12s · ↓ 300 tokens · esc to interrupt)") as "Thinking… 12s · ↓ 300 tokens". */
+export function spinnerText(rows: string[]): string {
+  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 12); i--) {
+    const m = rows[i].match(/^\s*[✻✶✳✢·✽*⏺]\s*([^\s(][^(]*?…)\s*(?:\(([^)]*)\))?\s*$/);
+    if (m) {
+      const extra = (m[2] ?? "").split("·").map((x) => x.trim()).filter((x) => x && !/esc to interrupt|running .* hook/i.test(x)).join(" · ");
+      return extra ? `${m[1]} ${extra}` : m[1];
+    }
+  }
+  return "";
+}
+
+const keyOf = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 48);
+
+interface Pending { text: string; key: string; el: HTMLElement; note: HTMLElement; sent: number; done: boolean }
 
 function seconds(ms: number): string {
   const s = Math.round(ms / 1000);
@@ -73,6 +92,10 @@ export class ChatView {
   private toolNames = new Map<string, string>();
   private group: { el: HTMLElement; sum: HTMLElement; list: HTMLElement; n: number; names: string[] } | null = null;
   private menuSig = "";
+  /** Messages shown before Claude's transcript has them. */
+  private pending: Pending[] = [];
+  /** Poll quickly until then: right after sending, and while Claude works. */
+  private fastUntil = 0;
 
   constructor(private host: ChatHost) {
     this.scroller.append(this.feed, this.live);
@@ -116,11 +139,93 @@ export class ChatView {
   private submit() {
     const text = this.input.value.trim();
     if (!text) return;
-    if (!this.host.running()) { this.host.start(); setTimeout(() => this.host.send(text), 2500); }
-    else this.host.send(text);
+    // An open menu would take the message's Enter as its answer: answer it first.
+    if (this.host.running() && this.host.menu()) {
+      const ask = this.live.querySelector<HTMLElement>(".chat-ask");
+      ask?.classList.remove("nudge"); void ask?.offsetWidth; ask?.classList.add("nudge");
+      this.state.textContent = "Answer Claude's question first. Your message is kept.";
+      return;
+    }
     this.input.value = "";
     this.autosize();
+    void this.deliver(this.addPending(text));
+  }
+
+  private addPending(text: string): Pending {
+    const b = el("div", "chat-user pending");
+    b.textContent = text;
+    const note = el("div", "chat-pending-note", "Sending…");
+    const wrap = el("div", "chat-user-wrap");
+    wrap.append(b, note);
+    this.feed.querySelector(".chat-empty")?.remove();
+    this.feed.append(wrap);
+    const p: Pending = { text, key: keyOf(text), el: wrap, note, sent: 0, done: false };
+    this.pending.push(p);
     this.stick(true);
+    return p;
+  }
+
+  /** Claude is up, quiet and not asking anything: ready to take a message. */
+  private async ready(ms: number): Promise<"ready" | "menu" | "timeout"> {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      if (this.host.running()) {
+        if (this.host.menu()) return "menu";
+        if (performance.now() - this.host.lastOutput() > 1200) return "ready";
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return "timeout";
+  }
+
+  private async deliver(p: Pending) {
+    p.el.classList.remove("failed");
+    if (!this.host.running()) {
+      // Never type a message into the shell: start Claude and wait until it can take it.
+      p.note.textContent = "Starting Claude…";
+      this.host.start();
+      const r = await this.ready(40000);
+      if (r !== "ready") return this.fail(p, r === "menu" ? "Claude asked something first. Answer it above, then retry." : "Claude did not start. Look at the terminal.");
+    }
+    if (p.done) return;
+    p.note.textContent = "Sending…";
+    p.sent = performance.now();
+    this.fastUntil = performance.now() + 20000;
+    this.host.send(p.text);
+    void this.tick(true);
+    // Not in Claude's transcript after a while, and Claude is not busy (it queues while busy): say so.
+    const check = () => {
+      if (p.done) return;
+      if (this.working() || this.host.menu()) { setTimeout(check, 4000); return; }
+      this.fail(p, "Not delivered.");
+    };
+    setTimeout(check, 8000);
+  }
+
+  private fail(p: Pending, why: string) {
+    if (p.done) return;
+    p.el.classList.add("failed");
+    p.note.replaceChildren(document.createTextNode(why + " "));
+    const retry = el("button", "", "Retry");
+    retry.addEventListener("click", () => {
+      if (this.host.running() && this.host.menu()) { this.state.textContent = "Answer Claude's question first."; return; }
+      void this.deliver(p);
+    });
+    const term = el("button", "", "Show terminal");
+    term.addEventListener("click", () => this.host.showTerminal());
+    p.note.append(retry, term);
+  }
+
+  /** The transcript has a message we showed early: drop the early copy. */
+  private settle(text: string, queued: boolean): boolean {
+    const k = keyOf(text);
+    const p = this.pending.find((x) => !x.done && (k.startsWith(x.key) || x.key.startsWith(k)));
+    if (!p) return false;
+    if (queued) { p.note.textContent = "Queued: Claude reads it when it finishes"; p.el.classList.remove("failed"); return true; }
+    p.done = true;
+    p.el.remove();
+    this.pending = this.pending.filter((x) => x !== p);
+    return false;
   }
 
   private autosize() {
@@ -129,7 +234,8 @@ export class ChatView {
   }
 
   private working(): boolean {
-    return this.host.running() && performance.now() - this.host.lastOutput() < 1500 && !this.host.menu();
+    if (!this.host.running() || this.host.menu()) return false;
+    return !!spinnerText(this.host.rows()) || performance.now() - this.host.lastOutput() < 1500;
   }
 
   private atBottom() { return this.scroller.scrollHeight - this.scroller.scrollTop - this.scroller.clientHeight < 80; }
@@ -139,15 +245,19 @@ export class ChatView {
     requestAnimationFrame(() => (this.scroller.scrollTop = this.scroller.scrollHeight)); // after late layout (fonts, code)
   }
 
-  private async tick() {
+  private async tick(now = false) {
     if (!this.visible) return;
+    if (now) clearTimeout(this.timer);
     if (!document.hidden && !this.reading) {
       this.reading = true;
       try { await this.read(); } catch { /* the next tick tries again */ }
       this.reading = false;
       this.drawLive();
     }
-    this.timer = window.setTimeout(() => void this.tick(), this.working() ? 900 : 1800);
+    clearTimeout(this.timer);
+    // Quick while something is expected (a stat of one file each time), gentle otherwise.
+    const fast = performance.now() < this.fastUntil || this.working() || this.pending.some((p) => !p.done);
+    this.timer = window.setTimeout(() => void this.tick(), fast ? 300 : 1500);
   }
 
   private async read() {
@@ -180,7 +290,9 @@ export class ChatView {
     this.feed.querySelector(".chat-empty")?.remove();
     if (it.k !== "tool" || !QUIET.has(it.name)) if (it.k !== "result") this.group = null;
     switch (it.k) {
+      case "queued": this.settle(it.text, true); break;
       case "user": {
+        this.settle(it.text, false);
         const b = el("div", "chat-user");
         b.textContent = it.text;
         if (it.images) b.append(el("span", "chat-chip", it.images === 1 ? "1 image" : `${it.images} images`));
@@ -355,16 +467,19 @@ export class ChatView {
   private drawLive() {
     const menu = this.host.running() ? this.host.menu() : null;
     const working = this.working();
+    const spin = working ? spinnerText(this.host.rows()) : "";
+    if (working) this.fastUntil = Math.max(this.fastUntil, performance.now() + 3000);
     this.stopBtn.classList.toggle("on", working || !!menu);
     this.state.className = "chat-state" + (menu ? " asking" : working ? " busy" : "");
-    this.state.textContent = menu ? "Waiting for you" : working ? "Working" : this.host.running() ? "" : "Claude is not running";
-    const sig = menu ? JSON.stringify(menu) : working ? "busy" : "";
+    if (!this.state.textContent?.startsWith("Answer") || !menu)
+      this.state.textContent = menu ? "Waiting for you" : working ? (spin || "Working") : this.host.running() ? "" : "Claude is not running";
+    const sig = menu ? JSON.stringify(menu) : working ? "busy:" + spin : "";
     if (sig === this.menuSig) return;
     const wasBottom = this.atBottom();
     this.menuSig = sig;
     this.live.replaceChildren();
     if (menu) this.live.append(this.menuCard(menu));
-    else if (working) this.live.append(el("div", "chat-working", "Claude is working…"));
+    else if (working) this.live.append(el("div", "chat-working", spin || "Claude is working…"));
     if (wasBottom) this.stick(true);
   }
 
@@ -375,9 +490,14 @@ export class ChatView {
     if (detail.length) box.append(el("pre", "chat-ask-detail", detail.join("\n")));
     const btns = el("div", "chat-ask-opts");
     m.options.forEach((o, k) => {
-      const b = el("button", k === 0 ? "pri" : "", o.label);
-      b.title = `Press ${o.n}`;
-      b.addEventListener("click", () => { this.host.keys(o.n); this.menuSig = "x"; });
+      const b = el("button", o.picked ? "pri" : "", o.label);
+      b.addEventListener("click", () => {
+        btns.querySelectorAll("button").forEach((x) => (x.disabled = true));
+        // Move the menu's cursor there and press Enter, one key at a time so none is merged.
+        menuKeys(m, k).forEach((key, i) => setTimeout(() => this.host.keys(key), i * 80));
+        this.menuSig = "x";
+        this.fastUntil = performance.now() + 8000;
+      });
       btns.append(b);
     });
     const term = el("button", "chat-ask-term", "Answer in the terminal");

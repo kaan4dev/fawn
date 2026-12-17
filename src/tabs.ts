@@ -119,6 +119,8 @@ export interface Tab {
   chat: ChatView | null;
   /** Process id of what runs in the foreground (Claude's, to find its session). */
   fgPid: number | null;
+  /** The Claude conversation this terminal is in, so a restart resumes exactly this one. */
+  session: string | null;
 }
 
 export interface Failure { cmd: string; status: number; cwd: string; output: string; at: number; ms: number }
@@ -145,7 +147,7 @@ export function outputSince(term: Terminal, fromLine: number, maxLines = 120, ma
 
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null; fg_pid: number | null }
 
-interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[]; view?: "chat" }
+interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[]; view?: "chat"; session?: string | null }
 interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[] }[] }
 
 const THEME = {
@@ -381,8 +383,20 @@ export class Tabs {
         ws.commands = s.commands ?? [];
         ws.connections = s.connections ?? [];
         ws.open = (s.open ?? []).filter((k) => typeof k === "string").slice(-12);
+        // Each Claude terminal resumes its own conversation. Without a saved one (older saves) only
+        // the first continues the latest; the rest start new, so two never share one conversation.
+        const resumed = new Set<string>();
+        let continued = false;
         for (const st of s.tabs) {
-          const t = await this.open(st.cwd, st.launched, false, ws, "continue");
+          let mode: LaunchMode = "continue";
+          if (st.launched === "claude") {
+            const id = st.session && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(st.session) && !resumed.has(st.session) ? st.session : null;
+            if (id) { mode = { session: id }; resumed.add(id); }
+            else if (continued || resumed.size) mode = "new";
+            else continued = true;
+          }
+          const t = await this.open(st.cwd, st.launched, false, ws, mode);
+          if (typeof mode === "object") t.session = mode.session;
           t.previewPath = st.previewPath ?? null;
           t.name = st.name ?? null;
           if (st.view === "chat") void this.setView(t, "chat");
@@ -523,7 +537,7 @@ export class Tabs {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
       launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null, schedule: [],
-      previewPath: null, name: null, running: null, failed: null, view: "terminal", chat: null, fgPid: null,
+      previewPath: null, name: null, running: null, failed: null, view: "terminal", chat: null, fgPid: null, session: null,
     };
     // zsh marks each command: "C;<command>" when it starts, "D;<exit status>" when it ends.
     term.parser.registerOscHandler(6973, (data) => { this.mark(tab, data); return true; });
@@ -594,9 +608,10 @@ export class Tabs {
         cwd: () => t.cwd,
         lastOutput: () => t.lastOutput,
         menu: () => screenMenu(this.screenRows(t, 40)),
+        rows: () => this.screenRows(t, 14),
         send: (text) => this.sendPrompt(t, text),
         keys: (data) => { this.answered(t); void invoke("pty_write", { id: t.ptyId, data }); },
-        start: () => void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", "continue") + "\r" }),
+        start: () => void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", t.session ? { session: t.session } : "continue") + "\r" }),
         openFile: (path, line) => this.onFileLink(path.startsWith("~/") ? homeDir + path.slice(1) : path, line ?? 0),
         openUrl: (url) => this.onLink(url, true),
         showTerminal: () => void this.setView(t, "terminal", true),
@@ -1286,7 +1301,9 @@ export class Tabs {
     return st ? this.wsTabs(ws).find((t) => this.status(t) === st) : undefined;
   }
 
+  private pollCount = 0;
   private async poll() {
+    this.pollCount++;
     const infos = await invoke<PtyInfo[]>("pty_info");
     let changed = false;
     for (const info of infos) {
@@ -1297,7 +1314,12 @@ export class Tabs {
       const fg = info.fg ?? "";
       if (cwd !== t.cwd || (kind !== "shell" && t.launched !== kind)) changed = true;
       if (kind !== "shell") t.launched = kind; // `claude` typed by hand also makes it a Claude tab
-      t.kind = kind; t.cwd = cwd; t.fg = fg; t.fgPid = info.fg_pid ?? null;
+      const pid = info.fg_pid ?? null;
+      // Which conversation Claude is in: on start, and now and then (/clear and /resume change it).
+      if (kind === "claude" && pid && (pid !== t.fgPid || this.pollCount % 5 === 0)) {
+        void invoke<string | null>("claude_session_id", { pid }).then((id) => { if (id && id !== t.session) { t.session = id; this.save(); } });
+      }
+      t.kind = kind; t.cwd = cwd; t.fg = fg; t.fgPid = pid;
     }
     // An agent that talked for a while (>4 s) and has now been quiet for 3 s is done or waiting for you.
     const now = performance.now();
@@ -1331,7 +1353,7 @@ export class Tabs {
         return {
           name: ws.name, root: ws.root,
           active: Math.max(0, list.indexOf(ws.mru[0])),
-          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue, schedule: t.schedule, ...(t.view === "chat" ? { view: "chat" as const } : {}) })),
+          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue, schedule: t.schedule, ...(t.view === "chat" ? { view: "chat" as const } : {}), ...(t.session && t.launched === "claude" ? { session: t.session } : {}) })),
           expanded: [...ws.expanded],
           commands: ws.commands,
           connections: ws.connections,

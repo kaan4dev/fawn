@@ -169,6 +169,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
 // ---------- left: this project's terminals ----------
 function renderTerminals() {
   const ws = tabs.activeWs;
+  if (!ws) return; // the first project is still opening
   const list = tabs.wsTabs(ws);
   const sig = [ws.id, ws.name, ws.root, ...list.map((t) => [t.key, tabs.title(t), tabs.effectiveKind(t), t.cwd, tabs.status(t), t.asking, t === tabs.active, t.queue ? `${t.queue.done}/${t.queue.items.length}/${t.queue.running}` : ""].join(":"))].join("|");
   if (sig === lastTermSig) return;
@@ -843,7 +844,7 @@ getCurrentWebview().onDragDropEvent((e) => {
   if (e.payload.type !== "drop" || !e.payload.paths.length) return;
   const { x, y } = e.payload.position;
   const at = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
-  const field = at?.closest?.(".qcompose, .tcompose")?.querySelector<HTMLElement>("[data-drop-target]");
+  const field = at?.closest?.(".qcompose, .tcompose, .chat")?.querySelector<HTMLElement>("[data-drop-target]");
   if (field) return void field.dispatchEvent(new CustomEvent("fawn:drop", { detail: e.payload.paths }));
   tabs.insert(e.payload.paths.map(quotePath).join(" ") + " ");
 });
@@ -1862,4 +1863,7 @@ async function checkForUpdate(manual = false) {
 }
 setTimeout(checkForUpdate, 4000);
 
-tabs.init();
+tabs.init().then(() => {
+  // Developer builds started with FAWN_SELFTEST run the chat end-to-end test (selftest.ts).
+  if (import.meta.env.DEV) void import("./selftest").then((m) => m.run(tabs));
+});

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.1
+
+Chat view fixes, found by testing it end to end against a real Claude:
+- Menus without numbers (Claude's folder trust question and other newer prompts) now show as buttons. Before, they were missed, and the Enter of the next message answered them: a message could pick "No, exit" and Claude closed, or simply vanish. Buttons now move the menu's cursor and press Enter, for numbered menus too.
+- While Claude shows a menu, a message you write stays in the box with "Answer Claude's question first" instead of going into the menu.
+- Your message shows the moment you send it (Sending…, Queued when Claude is busy) and is replaced by Claude's own copy, usually within half a second. If Claude never gets it, it says Not delivered, with Retry and Show terminal.
+- With Claude not running, a message starts Claude (in this terminal's conversation) and waits until it is ready. It is never typed into the shell.
+- Faster: the chat checks for news every 0.3 s right after you send and while Claude works (1.5 s when quiet), and shows Claude's own status line ("Thinking… 12s · ↓ 300 tokens") while it works.
+- Each Claude terminal now remembers its own conversation and resumes exactly that one when Fawn starts again. Before, every Claude terminal of a project continued the latest conversation, so two terminals could end up in the same one.
+- Files dropped on the chat go into its message box, not into the hidden terminal.
+- No more errors in the first seconds after a fresh start.
+
 ## 0.17.0
 
 - Chat view for Claude. Switch a Claude terminal between Chat and Terminal above it, or with ⌘K (Show Claude as Chat / Show Claude's Terminal); new Claude terminals open the way you last chose. The chat shows your messages and Claude's replies as formatted text, and what it did as compact cards: files it looked at grouped in one line, edits with their diff (small ones open), new files, commands with the last line of their output (failures open), its plan, web reads and agents. Paths open in the preview. A permission or choice menu becomes buttons; the first is highlighted, and Answer in the terminal is always there. Working and Waiting for you show by the message box, with Stop (Esc). The box takes pasted images and dropped files; Enter sends, Shift-Enter adds a line, and slash commands work. It is the same Claude as the terminal, read from its own transcript, so switching is instant and loses nothing; the queue, status dots and notifications work as before.

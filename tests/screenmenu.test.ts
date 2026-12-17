@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { screenMenu } from "../src/reply";
+import { screenMenu, menuKeys, screenAsk } from "../src/reply";
+
+const TRUST = [
+  "────────────────────────────────────────────────────────────────",
+  " Accessing workspace:",
+  " /private/tmp/fawn-chattest/e2e",
+  " Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your",
+  " team). If not, take a moment to review what's in this folder first.",
+  " Claude Code'll be able to read, edit, and execute files here.",
+  " Security guide",
+  " ❯ No, exit",
+  "   Yes, I trust this folder",
+  " Enter to confirm · Esc to cancel",
+];
 
 describe("screenMenu", () => {
-  it("reads a permission prompt", () => {
+  it("reads a numbered permission prompt", () => {
     const m = screenMenu([
       "────────────────────────────────",
       " Bash command",
@@ -17,11 +30,22 @@ describe("screenMenu", () => {
       "",
     ]);
     expect(m?.question).toBe("Do you want to proceed?");
-    expect(m?.options.map((o) => o.n)).toEqual(["1", "2", "3"]);
+    expect(m?.numbered).toBe(true);
+    expect(m?.options.map((o) => o.label)).toEqual(["Yes", "Yes, and don't ask again for python commands in /x", "No, and tell Claude what to do differently (esc)"]);
     expect(m?.options[0].picked).toBe(true);
     expect(m?.detail.join("\n")).toContain("python etl/run.py --dry-run");
   });
-  it("is null without a menu", () => {
+  it("reads a menu without numbers (the folder trust question)", () => {
+    const m = screenMenu(TRUST)!;
+    expect(m.options.map((o) => o.label)).toEqual(["No, exit", "Yes, I trust this folder"]);
+    expect(m.options[0].picked).toBe(true);
+    expect(m.numbered).toBe(false);
+    expect(screenAsk(TRUST)).not.toBe("");
+    expect(menuKeys(m, 1)).toEqual(["\x1b[B", "\r"]);
+    expect(menuKeys(m, 0)).toEqual(["\r"]);
+  });
+  it("is not fooled by Claude's message box", () => {
+    expect(screenMenu(["───────────────", "❯ Reply with just one", "───────────────", "  ⏵⏵ bypass permissions on (shift+tab to cycle)"])).toBeNull();
     expect(screenMenu(["> hello", "1. not a menu"])).toBeNull();
   });
 });

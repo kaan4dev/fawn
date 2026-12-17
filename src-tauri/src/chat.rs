@@ -57,6 +57,16 @@ fn source(home: &Path, pid: Option<i32>, cwd: &str) -> Option<ChatSource> {
     Some(ChatSource { session: newest.file_stem()?.to_string_lossy().into_owned(), path: newest.to_string_lossy().into_owned() })
 }
 
+/// The conversation the Claude running as `pid` is in, from Claude's own record of its process.
+#[tauri::command]
+pub fn claude_session_id(pid: i32) -> Option<String> {
+    if pid <= 0 { return None; }
+    let home = dirs::home_dir()?;
+    let m: Value = serde_json::from_str(&std::fs::read_to_string(home.join(format!(".claude/sessions/{pid}.json"))).ok()?).ok()?;
+    let id = m.get("sessionId")?.as_str()?;
+    valid_id(id).then(|| id.to_string())
+}
+
 #[tauri::command]
 pub async fn chat_source(pid: Option<i32>, cwd: String) -> Option<ChatSource> {
     tauri::async_runtime::spawn_blocking(move || source(&dirs::home_dir()?, pid, &cwd)).await.ok().flatten()
@@ -243,6 +253,10 @@ pub fn simplify(v: &Value) -> Vec<Value> {
                 }
             }
         }
+        // A message typed while Claude was busy: it waits in Claude's queue until the turn ends.
+        Some("queue-operation") if v.get("operation").and_then(Value::as_str) == Some("enqueue") => {
+            if let Some(t) = v.get("content").and_then(Value::as_str) { out.push(json!({ "k": "queued", "text": cut(t, 2000) })); }
+        }
         Some("system") => match v.get("subtype").and_then(Value::as_str) {
             Some("turn_duration") => out.push(json!({ "k": "end", "ms": v.get("durationMs").cloned().unwrap_or(Value::Null) })),
             Some("compact_boundary") => out.push(json!({ "k": "compact" })),
@@ -287,6 +301,14 @@ mod tests {
         let b = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t2", "content": "" }] },
             "toolUseResult": { "stdout": "8 passed", "stderr": "" } });
         assert_eq!(simplify(&b)[0]["text"], "8 passed");
+    }
+
+    #[test]
+    fn queued_messages() {
+        let q = json!({ "type": "queue-operation", "operation": "enqueue", "content": "next task" });
+        assert_eq!(simplify(&q)[0]["k"], "queued");
+        let r = json!({ "type": "queue-operation", "operation": "remove", "content": "next task" });
+        assert!(simplify(&r).is_empty());
     }
 
     #[test]
