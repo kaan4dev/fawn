@@ -42,7 +42,10 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `convert.ts` | Convert To: Markdown, CSV, Excel and JSON conversions in the browser; images and rich text go to `convert.rs`. |
 | `panels.ts` | Project overview, git review, task queue, new project, prompt library and search everywhere, rendered into the preview. |
 | `procs.ts` | Running processes panel; `procs.rs` lists each terminal's process tree with `ps` and only stops processes inside Fawn's terminals. |
-| `reply.ts` | Reads an agent's final message (from `sessions.rs` `agent_reply`): the question it ends on, and its first sentence. |
+| `reply.ts` | Reads an agent's final message (from `sessions.rs` `agent_reply`): the question it ends on, and its first sentence. `screenMenu` reads a permission or choice menu off the screen for the chat view. |
+| `chat.ts` | Chat view of a Claude tab, loaded when first shown. Renders the transcript that `chat.rs` reads (`chat_source` finds the session from `~/.claude/sessions/<pid>.json`, `chat_read` reads new lines from a byte offset). Input goes to the same PTY: messages are pasted like the queue's, menu choices are key presses, Stop is Esc. |
+| `pdfview.ts` | PDF pages drawn with pdf.js (worker bundled, no eval, no wasm), drawn near the viewport and freed when far away. |
+| `txtlook.ts` | Reading view for `.txt` in the editor: line decorations for titles, lists, quotes, rules and space-aligned lines. Unit tested. |
 | `todos.ts` | To-dos panel; reads and writes the Fawn list in Apple Reminders through `reminders.rs` (fixed JXA script, arguments validated, never spliced). |
 | `promptlib.ts` | Pure helpers for prompts and note tasks. Unit tested. |
 | `datapanel.ts` | The optional SQL panel, loaded only when opened. |
@@ -86,7 +89,7 @@ A terminal counts as Claude or Codex when its foreground process's executable pa
 
 The main webview is trusted app code with access to registered Tauri commands; Fawn is not an OS sandbox for project files. Previewed content is untrusted and must never inherit that access. So:
 
-- Markdown and Word HTML go through DOMPurify. Nothing else is inserted as HTML without escaping.
+- Markdown, Word HTML and the chat view's messages go through DOMPurify. `chat_read` only reads `.jsonl` files under `~/.claude/projects`. Nothing else is inserted as HTML without escaping.
 - Web pages in the preview run in a sandboxed iframe without `allow-same-origin`.
 - The webview's CSP blocks scripts from inline content and external origins; only the explicit local preview frames are allowed.
 - `open_url` accepts only http(s); `open_external` only existing local paths.

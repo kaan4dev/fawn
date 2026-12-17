@@ -27,6 +27,8 @@ pub struct PtyInfo {
     fg: Option<String>,
     /// Executable path of the foreground process; `claude` runs as ".../claude/versions/2.x.y".
     fg_path: Option<String>,
+    /// Process id of the foreground process: finds the Claude session running in this terminal.
+    fg_pid: Option<i32>,
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -228,6 +230,7 @@ pub fn pty_info(state: State<'_, Ptys>) -> Vec<PtyInfo> {
                 cwd,
                 fg: pid.and_then(proc_name),
                 fg_path: pid.and_then(|p| libproc::proc_pid::pidpath(p).ok()),
+                fg_pid: fg,
             }
         })
         .collect()

@@ -24,6 +24,7 @@ mod secrets;
 mod servers;
 mod venv;
 mod sessions;
+mod chat;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
@@ -186,6 +187,8 @@ pub fn run() {
             servers::listening_servers,
             servers::stop_server,
             sessions::agent_sessions,
+            chat::chat_source,
+            chat::chat_read,
             sessions::agent_turn,
             sessions::agent_idle,
             sessions::agent_reply,

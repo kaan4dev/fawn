@@ -69,6 +69,7 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 </p>
 
 **Claude and Codex**
+- Show Claude as a chat (the Chat | Terminal switch above the terminal, or ⌘K): your messages and its replies, what it read, ran and changed as compact cards with diffs, permission prompts as buttons, Stop, and a message box that takes pasted images and dropped files. It is the same running Claude as the terminal, so switching loses nothing and slash commands still work.
 - Every project has its own Claude and Codex. ⌘J switches between them.
 - Start a new conversation, continue the last one, or pick any past conversation of the project by its first message.
 - ⌘⇧Enter sends one prompt to both and shows them side by side.
@@ -87,7 +88,8 @@ Requires an Apple Silicon Mac with macOS 13 or later. Nothing else: no Xcode, no
 - Preview almost any file: code with search, rendered Markdown, images (including SVG and HEIC), PDFs, audio and video, RTF and older Word files, archive contents, and everything else Quick Look can show, from Keynote to fonts.
 - A spreadsheet editor that can replace Excel for everyday work: fonts, colours, borders, merged cells, number formats in ₺, $ and €, hundreds of formulas, sorting, freezing, copy and paste with Excel and Google Sheets, sum and average of the selection. Large sheets stay fast.
 - Word: faithful view, and editing for text, headings, lists and tables. Code files: edit and save with ⌘S.
-- PDF: view, rotate, delete and extract pages, combine PDFs.
+- PDF: pages drawn by pdf.js with zoom and selectable text; rotate, delete and extract pages, combine PDFs.
+- Text files read like a page: a text face and a comfortable measure, titles, lists, quotes and links given shape, columns kept aligned. Still editable.
 - Right-click any file to convert it: Markdown to Word, HTML or text; Word to Markdown; CSV, Excel and JSON into each other; images between PNG, JPEG, HEIC, TIFF and more.
 - Notes for each project, saved as you type, with tasks you can tick. They are copied to Apple Notes (folder "Fawn") so you have them on your phone.
 - Quit any time: Fawn saves everything, including what was on each terminal, and offers to restore it next time.

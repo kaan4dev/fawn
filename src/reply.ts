@@ -100,3 +100,43 @@ export function screenAsk(lines: string[]): string {
   }
   return "Waiting for your choice";
 }
+
+export interface ScreenMenu {
+  /** The question above the options, or "" when there is none. */
+  question: string;
+  /** What the agent wants to do: the lines between the menu's title and its question. */
+  detail: string[];
+  /** Numbered options as shown; `n` is the key that picks one. */
+  options: { n: string; label: string; picked: boolean }[];
+}
+
+/**
+ * The open menu on an agent's screen, for the chat view to show as buttons. Same rules as
+ * `screenAsk`: numbered options, one marked, and a hint that it is a menu.
+ */
+export function screenMenu(lines: string[]): ScreenMenu | null {
+  if (!screenAsk(lines)) return null;
+  const rows = lines.map((l) => l.replace(/^[\s│┃|╭╰╮╯]+|[\s│┃|╭╰╮╯]+$/g, "")).slice(-40);
+  const OPT = /^([❯›>▶→]\s*)?(\d+)[.)]\s+(.+)$/;
+  const last = rows.reduce((a, l, i) => (OPT.test(l) ? i : a), -1);
+  // The options block: numbered rows going up from the last one, blank rows and wrapped text allowed.
+  let first = last;
+  for (let i = last - 1; i >= 0 && last - i < 16; i--) { if (OPT.test(rows[i])) first = i; else if (rows[i] && !/^\s/.test(lines[lines.length - rows.length + i] ?? "")) break; }
+  const options: ScreenMenu["options"] = [];
+  for (let i = first; i <= last; i++) {
+    const m = rows[i].match(OPT);
+    if (m) options.push({ n: m[2], label: plain(m[3]), picked: !!m[1] });
+    else if (rows[i].trim() && options.length) options[options.length - 1].label += " " + plain(rows[i]);
+  }
+  // The question: nearest line above ending in "?"; the detail: what sits above it, up to a rule.
+  let q = -1;
+  for (let k = first - 1; k >= Math.max(0, first - 8); k--) if (/[?？]$/.test(plain(rows[k]))) { q = k; break; }
+  const detail: string[] = [];
+  for (let k = (q >= 0 ? q : first) - 1; k >= 0 && detail.length < 12; k--) {
+    if (/^[─━-]{3,}$/.test(rows[k].trim())) break;
+    detail.unshift(rows[k]);
+  }
+  while (detail.length && !detail[0].trim()) detail.shift();
+  while (detail.length && !detail[detail.length - 1].trim()) detail.pop();
+  return { question: q >= 0 ? plain(rows[q]) : "", detail, options };
+}

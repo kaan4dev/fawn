@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- Chat view for Claude. Switch a Claude terminal between Chat and Terminal above it, or with ⌘K (Show Claude as Chat / Show Claude's Terminal); new Claude terminals open the way you last chose. The chat shows your messages and Claude's replies as formatted text, and what it did as compact cards: files it looked at grouped in one line, edits with their diff (small ones open), new files, commands with the last line of their output (failures open), its plan, web reads and agents. Paths open in the preview. A permission or choice menu becomes buttons; the first is highlighted, and Answer in the terminal is always there. Working and Waiting for you show by the message box, with Stop (Esc). The box takes pasted images and dropped files; Enter sends, Shift-Enter adds a line, and slash commands work. It is the same Claude as the terminal, read from its own transcript, so switching is instant and loses nothing; the queue, status dots and notifications work as before.
+- PDFs open again: pages are drawn with pdf.js instead of WebKit's PDF plugin, which did not show them. Zoom with −, + and Fit (⌘−, ⌘+, ⌘0), page number as you scroll, selectable text. Pages are drawn as they come into view and freed when far away. The page tools stay.
+- Text files (.txt) read like a page: no line numbers, a text face at a comfortable measure, titles (underlined, # or in capitals), lists with hanging indents, quotes, rules and links (⌘-click) given shape, and lines aligned with spaces kept monospaced. Still editable as before.
+
 ## 0.16.0
 
 The editor grows into a light code editor, without more on screen:

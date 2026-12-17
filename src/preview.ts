@@ -171,7 +171,11 @@ export class Preview {
     this.onHead(null);
   }
 
+  /** Frees what the shown file holds outside the DOM (a PDF document and its worker). */
+  private cleanup: (() => void) | null = null;
+
   private reset() {
+    this.cleanup?.(); this.cleanup = null;
     this.stash();
     this.viewIsFile = false;
     this.reviewing = false;
@@ -444,7 +448,6 @@ export class Preview {
   }
   onTypePath: (path: string) => void = () => {};
   notesFile = "";
-  private blobUrl = "";
 
   async show(path: string, changed = false, keepMode = false, line = 0) {
     const my = ++this.token;
@@ -526,11 +529,23 @@ export class Preview {
       if (my !== this.token) return;
       this.reset();
       if (!buf || new TextDecoder().decode(buf.slice(0, 5)) !== "%PDF-") return this.msg("This file is not a valid PDF.");
-      if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
-      this.blobUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
-      const f = document.createElement("iframe");
-      f.src = this.blobUrl;
-      this.body.append(this.pdfBar(path), f);
+      this.body.append(this.pdfBar(path));
+      const host = document.createElement("div");
+      host.className = "pdf-host";
+      this.body.append(host);
+      try {
+        const { mountPdf } = await import("./pdfview");
+        if (my !== this.token) return;
+        const free = await mountPdf(host, new Uint8Array(buf));
+        if (my !== this.token) { free(); return; }
+        this.cleanup = free;
+      } catch (e) {
+        if (my !== this.token) return;
+        host.remove();
+        // pdf.js could not read it (damaged or encrypted): Quick Look may still show it.
+        console.warn("pdf.js:", e);
+        return this.quickLook(path, my);
+      }
       return;
     }
 
@@ -1016,6 +1031,8 @@ export class Preview {
     const own = editable && this.viewIsFile && path.startsWith("/");
     const [x, fb, plus] = own ? await Promise.all([import("./editorx"), import("./formatbar"), import("./editorplus")]) : [null, null, null];
     const kind = MD.test(name) ? "md" : /\.txt$/i.test(name) ? "txt" : "code";
+    // Text files read like a page (txtlook.ts); a file listing or a diff stays plain.
+    const look = kind === "txt" && this.viewIsFile ? (await import("./txtlook")).txtLook((url) => void invoke("open_url", { url })) : null;
     if (my !== this.token) return;
     const draft = own ? this.drafts.get(path) : undefined;
     if (draft) this.drafts.delete(path);
@@ -1024,7 +1041,7 @@ export class Preview {
       extensions: [
         // The format bar goes first so its ⌘B / ⌘I win over the default keys.
         ...(fb ? [fb.formatBar({ kind, agent: () => this.agentName(), ask: () => this.onSendSelection(), toMarkdown: (cmd) => void this.toMarkdown(cmd), edit: kind === "txt" ? undefined : () => void this.inlineEdit() })] : []),
-        lineNumbers(), this.marks.of(x ? x.changeMarks() : []), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
+        ...(look ? [look] : [lineNumbers()]), this.marks.of(x ? x.changeMarks() : []), highlightSpecialChars(), drawSelection(), highlightSelectionMatches(),
         search({ top: true }), keymap.of([{ key: "Ctrl-g", preventDefault: true, run: gotoLine }, ...searchKeymap]),
         EditorState.allowMultipleSelections.of(true),
         // ⌥-click adds another cursor; ⌘D adds the next match of the selection.

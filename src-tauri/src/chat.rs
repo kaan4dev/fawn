@@ -1,0 +1,305 @@
+//! Chat view: Claude Code's own transcript of the session running in a terminal, read as it
+//! grows and turned into small items for the webview (text, tool calls, results, diffs).
+//! Nothing is sent anywhere; the chat view types into the same terminal the TUI runs in.
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize)]
+pub struct ChatSource {
+    session: String,
+    path: String,
+}
+
+#[derive(Serialize, Default)]
+pub struct ChatChunk {
+    items: Vec<Value>,
+    /// Byte offset to read from next time.
+    next: u64,
+    /// The first read skipped the start of a long transcript.
+    partial: bool,
+    /// The file is shorter than the offset asked for (rewritten): read again from 0.
+    reset: bool,
+}
+
+/// Claude Code keeps a folder per working directory, every non-alphanumeric character turned into '-'.
+fn project_dir(home: &Path, cwd: &str) -> PathBuf {
+    let key: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    home.join(".claude/projects").join(key)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The transcript of the Claude running as `pid` (Claude records its session per process in
+/// ~/.claude/sessions/<pid>.json); without one, the newest transcript for `cwd`.
+fn source(home: &Path, pid: Option<i32>, cwd: &str) -> Option<ChatSource> {
+    if let Some(pid) = pid.filter(|p| *p > 0) {
+        let meta = std::fs::read_to_string(home.join(format!(".claude/sessions/{pid}.json"))).ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        if let Some(m) = meta {
+            let id = m.get("sessionId").and_then(Value::as_str).unwrap_or("");
+            let dir = m.get("cwd").and_then(Value::as_str).unwrap_or(cwd);
+            if valid_id(id) {
+                let p = project_dir(home, dir).join(format!("{id}.jsonl"));
+                if p.is_file() {
+                    return Some(ChatSource { session: id.into(), path: p.to_string_lossy().into_owned() });
+                }
+            }
+        }
+    }
+    let rd = std::fs::read_dir(project_dir(home, cwd)).ok()?;
+    let newest = rd.flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())?;
+    Some(ChatSource { session: newest.file_stem()?.to_string_lossy().into_owned(), path: newest.to_string_lossy().into_owned() })
+}
+
+#[tauri::command]
+pub async fn chat_source(pid: Option<i32>, cwd: String) -> Option<ChatSource> {
+    tauri::async_runtime::spawn_blocking(move || source(&dirs::home_dir()?, pid, &cwd)).await.ok().flatten()
+}
+
+const FIRST_READ: u64 = 3 << 20;
+const MAX_READ: u64 = 8 << 20;
+
+/// Only Claude transcripts can be read this way.
+fn allowed(home: &Path, path: &str) -> Option<PathBuf> {
+    let p = Path::new(path);
+    let root = home.join(".claude/projects").canonicalize().ok()?;
+    let real = p.canonicalize().ok()?;
+    (real.starts_with(&root) && real.extension().is_some_and(|x| x == "jsonl") && real.is_file()).then_some(real)
+}
+
+fn read_from(p: &Path, from: u64) -> Result<ChatChunk, String> {
+    let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    if from > len {
+        return Ok(ChatChunk { reset: true, ..Default::default() });
+    }
+    let (mut start, partial) = if from == 0 && len > FIRST_READ { (len - FIRST_READ, true) } else { (from, false) };
+    let end = len.min(start + MAX_READ);
+    f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; (end - start) as usize];
+    f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+    if partial {
+        // Begin at a whole line.
+        let cut = buf.iter().position(|b| *b == b'\n').map_or(buf.len(), |i| i + 1);
+        buf.drain(..cut);
+        start += cut as u64;
+    }
+    // Only whole lines; a line still being written is read next time.
+    let whole = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let mut items = Vec::new();
+    for line in String::from_utf8_lossy(&buf[..whole]).lines() {
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            items.extend(simplify(&v));
+        }
+    }
+    Ok(ChatChunk { items, next: start + whole as u64, partial, reset: false })
+}
+
+#[tauri::command]
+pub async fn chat_read(path: String, from: u64) -> Result<ChatChunk, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = dirs::home_dir().ok_or("No home folder.")?;
+        let p = allowed(&home, &path).ok_or("Not a Claude transcript.")?;
+        read_from(&p, from)
+    }).await.map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- transcript lines → items
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max { return s.to_string(); }
+    let mut t: String = s.chars().take(max).collect();
+    t.push('…');
+    t
+}
+
+/// The tag Claude Code wraps a slash command in: "<command-name>/clear</command-name>".
+fn tagged(s: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let a = s.find(&open)? + open.len();
+    let b = s[a..].find(&format!("</{tag}>"))? + a;
+    Some(s[a..b].trim().to_string())
+}
+
+/// Text of a tool result's content: a string, or text parts.
+fn result_text(c: &Value) -> String {
+    match c {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// A tool's input, kept small: the fields the chat shows, long ones shortened.
+fn tool_input(name: &str, input: &Value) -> Value {
+    let Some(o) = input.as_object() else { return json!({}) };
+    let mut out = Map::new();
+    for (k, v) in o {
+        match (name, k.as_str()) {
+            // File contents and replaced text come back in the result's patch.
+            ("Write", "content") => { out.insert("lines".into(), json!(v.as_str().map_or(0, |s| s.lines().count()))); }
+            ("Edit" | "MultiEdit", "old_string" | "new_string" | "edits") => {}
+            ("TodoWrite", "todos") => { out.insert(k.clone(), v.clone()); }
+            _ => match v {
+                Value::String(s) => { out.insert(k.clone(), json!(cut(s, 1500))); }
+                Value::Number(_) | Value::Bool(_) => { out.insert(k.clone(), v.clone()); }
+                _ => {}
+            },
+        }
+    }
+    Value::Object(out)
+}
+
+/// What a tool result adds beyond its text: a diff for edits, the new file for writes.
+fn result_extra(tur: &Value, item: &mut Map<String, Value>) {
+    let Some(o) = tur.as_object() else { return };
+    if let Some(Value::Array(hunks)) = o.get("structuredPatch") {
+        let mut budget = 400usize;
+        let hs: Vec<Value> = hunks.iter().filter_map(|h| {
+            if budget == 0 { return None; }
+            let lines: Vec<Value> = h.get("lines")?.as_array()?.iter().filter_map(Value::as_str)
+                .take(budget).map(|l| json!(cut(l, 400))).collect();
+            budget -= lines.len();
+            Some(json!({ "old": h.get("oldStart"), "new": h.get("newStart"), "lines": lines }))
+        }).collect();
+        if !hs.is_empty() { item.insert("patch".into(), json!(hs)); }
+    }
+    let created = (o.get("type").and_then(Value::as_str) == Some("create")).then(|| o.get("content").and_then(Value::as_str)).flatten();
+    if let Some(c) = created {
+        item.insert("created".into(), json!(c.lines().take(80).map(|l| cut(l, 400)).collect::<Vec<_>>()));
+        item.insert("total".into(), json!(c.lines().count()));
+    }
+    if let Some(f) = o.get("filePath").and_then(Value::as_str) { item.insert("file".into(), json!(f)); }
+}
+
+/// One transcript line as zero or more chat items.
+pub fn simplify(v: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    if v.get("isSidechain").and_then(Value::as_bool) == Some(true) { return out; }
+    let ts = v.get("timestamp").cloned().unwrap_or(Value::Null);
+    match v.get("type").and_then(Value::as_str) {
+        Some("user") => {
+            if v.get("isMeta").and_then(Value::as_bool) == Some(true) { return out; }
+            let Some(content) = v.get("message").and_then(|m| m.get("content")) else { return out };
+            let mut texts = Vec::new();
+            let mut images = 0;
+            let parts: Vec<Value> = match content { Value::Array(a) => a.clone(), other => vec![json!({ "type": "text", "text": other })] };
+            for p in &parts {
+                match p.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        let t = p.get("text").and_then(Value::as_str).unwrap_or("");
+                        if let Some(cmd) = tagged(t, "command-name") {
+                            let args = tagged(t, "command-args").unwrap_or_default();
+                            out.push(json!({ "k": "cmd", "text": format!("{cmd} {args}").trim(), "ts": ts }));
+                        } else if !t.trim_start().starts_with('<') && !t.trim().is_empty() {
+                            texts.push(t.to_string());
+                        }
+                    }
+                    Some("image") => images += 1,
+                    Some("tool_result") => {
+                        let mut item = Map::new();
+                        item.insert("k".into(), json!("result"));
+                        item.insert("id".into(), p.get("tool_use_id").cloned().unwrap_or(Value::Null));
+                        item.insert("err".into(), json!(p.get("is_error").and_then(Value::as_bool).unwrap_or(false)));
+                        let mut text = result_text(p.get("content").unwrap_or(&Value::Null));
+                        if let Some(tur) = v.get("toolUseResult") {
+                            if let (Some(so), se) = (tur.get("stdout").and_then(Value::as_str), tur.get("stderr").and_then(Value::as_str).unwrap_or("")) {
+                                text = if se.is_empty() { so.to_string() } else { format!("{so}\n{se}") };
+                            }
+                            result_extra(tur, &mut item);
+                        }
+                        // Long output: its end matters most (test summaries, errors).
+                        let n = text.chars().count();
+                        if n > 6000 { text = format!("…\n{}", text.chars().skip(n - 6000).collect::<String>()); }
+                        item.insert("text".into(), json!(text));
+                        out.push(Value::Object(item));
+                    }
+                    _ => {}
+                }
+            }
+            if !texts.is_empty() || images > 0 {
+                out.insert(0, json!({ "k": "user", "text": cut(&texts.join("\n"), 20000), "images": images, "ts": ts }));
+            }
+        }
+        Some("assistant") => {
+            let Some(Value::Array(parts)) = v.get("message").and_then(|m| m.get("content")) else { return out };
+            for p in parts {
+                match p.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        let t = p.get("text").and_then(Value::as_str).unwrap_or("");
+                        if !t.trim().is_empty() { out.push(json!({ "k": "text", "text": cut(t, 40000) })); }
+                    }
+                    Some("tool_use") => {
+                        let name = p.get("name").and_then(Value::as_str).unwrap_or("Tool");
+                        out.push(json!({ "k": "tool", "id": p.get("id"), "name": name, "input": tool_input(name, p.get("input").unwrap_or(&Value::Null)) }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some("system") => match v.get("subtype").and_then(Value::as_str) {
+            Some("turn_duration") => out.push(json!({ "k": "end", "ms": v.get("durationMs").cloned().unwrap_or(Value::Null) })),
+            Some("compact_boundary") => out.push(json!({ "k": "compact" })),
+            _ => {}
+        },
+        _ => {}
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_text_and_commands() {
+        let v = json!({ "type": "user", "message": { "content": "Fix the weekend rule" } });
+        assert_eq!(simplify(&v)[0]["k"], "user");
+        let c = json!({ "type": "user", "message": { "content": "<command-name>/clear</command-name><command-args></command-args>" } });
+        assert_eq!(simplify(&c)[0]["text"], "/clear");
+        let meta = json!({ "type": "user", "isMeta": true, "message": { "content": "x" } });
+        assert!(simplify(&meta).is_empty());
+        let reminder = json!({ "type": "user", "message": { "content": [{ "type": "text", "text": "<system-reminder>x</system-reminder>" }] } });
+        assert!(simplify(&reminder).is_empty());
+    }
+
+    #[test]
+    fn tools_and_results() {
+        let a = json!({ "type": "assistant", "message": { "content": [
+            { "type": "text", "text": "Reading." },
+            { "type": "tool_use", "id": "t1", "name": "Edit", "input": { "file_path": "/a.py", "old_string": "x", "new_string": "y" } },
+        ] } });
+        let items = simplify(&a);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1]["input"]["file_path"], "/a.py");
+        assert!(items[1]["input"].get("old_string").is_none());
+        let r = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "ok" }] },
+            "toolUseResult": { "filePath": "/a.py", "structuredPatch": [{ "oldStart": 3, "newStart": 3, "lines": ["-x", "+y"] }] } });
+        let items = simplify(&r);
+        assert_eq!(items[0]["k"], "result");
+        assert_eq!(items[0]["patch"][0]["lines"][1], "+y");
+        let b = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t2", "content": "" }] },
+            "toolUseResult": { "stdout": "8 passed", "stderr": "" } });
+        assert_eq!(simplify(&b)[0]["text"], "8 passed");
+    }
+
+    #[test]
+    fn reads_whole_lines_only() {
+        let dir = std::env::temp_dir().join(format!("fawn-chat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        std::fs::write(&p, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assis").unwrap();
+        let c = read_from(&p, 0).unwrap();
+        assert_eq!(c.items.len(), 1);
+        assert_eq!(c.next, 43);
+        assert!(read_from(&p, 10_000).unwrap().reset);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+

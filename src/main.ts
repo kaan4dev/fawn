@@ -618,8 +618,22 @@ function closePreview() {
 }
 
 let treeRoot = "";
+// Chat | Terminal, for Claude tabs.
+const viewSeg = $("view-seg");
+viewSeg.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("button[data-view]");
+  if (b && tabs.active) void tabs.setView(tabs.active, b.dataset.view as "chat" | "terminal", true);
+});
+function renderViewSeg() {
+  const t = tabs.active;
+  const claude = !!t && (t.launched === "claude" || t.kind === "claude");
+  viewSeg.classList.toggle("hidden", !claude);
+  for (const b of viewSeg.querySelectorAll<HTMLElement>("button")) b.classList.toggle("on", b.dataset.view === (t?.view ?? "terminal"));
+}
+
 tabs.onChange = () => {
   render();
+  renderViewSeg();
   renderPvTabs();
   panels.refresh();
   renderCommands();
@@ -1137,7 +1151,10 @@ function terminalCommands(t: Tab | null, ws: Workspace): Cmd[] {
   const kind = tabs.effectiveKind(t);
   const agentName = kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : "";
   const plain = () => { const b = t.term.buffer.active; const out: string[] = []; for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? ""); return out.join("\n").replace(/\n+$/, "\n"); };
+  const claudeTab = t.launched === "claude" || t.kind === "claude";
   return [
+    { label: "Show Claude as Chat", also: "sohbet chat view görünüm konuşma", when: () => claudeTab && t.view !== "chat", run: () => void tabs.setView(t, "chat", true) },
+    { label: "Show Claude's Terminal", also: "terminal view görünüm tui", when: () => claudeTab && t.view === "chat", run: () => void tabs.setView(t, "terminal", true) },
     { label: "Rename Terminal…", also: "isim name", run: () => palette.openPrompt({ placeholder: "Terminal name (empty: automatic)", hint: "Enter renames this terminal.", multiline: false, value: t.name ?? "", onSubmit: (v) => tabs.renameTab(t, v), onClose: () => t.term.focus() }) },
     { label: "Duplicate Terminal", also: "copy clone", run: () => void tabs.duplicate(t) },
     { label: "Close Other Terminals", when: () => tabs.wsTabs(ws).length > 1, run: async () => { if (await ask(`Close the other ${tabs.wsTabs(ws).length - 1} terminals in ${ws.name}?`, { title: "Close other terminals?", okLabel: "Close", cancelLabel: "Cancel" })) tabs.closeOthers(t); } },

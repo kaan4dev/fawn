@@ -9,7 +9,8 @@ import { smartJoin, Row } from "./copy";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { findPaths } from "./pathlib";
-import { questionOf, screenAsk } from "./reply";
+import { questionOf, screenAsk, screenMenu } from "./reply";
+import type { ChatView } from "./chat";
 import { due, nextAt, type Scheduled } from "./schedulelib";
 
 export type Kind = "shell" | "claude" | "codex";
@@ -113,6 +114,11 @@ export interface Tab {
   running: { cmd: string; marker: IMarker; at: number } | null;
   /** The last command, if it failed: offered to the agent. Cleared when the next one starts. */
   failed: Failure | null;
+  /** Claude tabs can show the conversation as a chat instead of the terminal (chat.ts). */
+  view: "terminal" | "chat";
+  chat: ChatView | null;
+  /** Process id of what runs in the foreground (Claude's, to find its session). */
+  fgPid: number | null;
 }
 
 export interface Failure { cmd: string; status: number; cwd: string; output: string; at: number; ms: number }
@@ -137,9 +143,9 @@ export function outputSince(term: Terminal, fromLine: number, maxLines = 120, ma
   return (lines.length > maxLines ? "…\n" : "") + out;
 }
 
-interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null }
+interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null; fg_pid: number | null }
 
-interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[] }
+interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[]; view?: "chat" }
 interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[] }[] }
 
 const THEME = {
@@ -379,6 +385,7 @@ export class Tabs {
           const t = await this.open(st.cwd, st.launched, false, ws, "continue");
           t.previewPath = st.previewPath ?? null;
           t.name = st.name ?? null;
+          if (st.view === "chat") void this.setView(t, "chat");
           if (st.queue?.items?.length) {
             const items = (st.queue.items as (Task | string)[]).map((x) => typeof x === "string" ? { text: x, added: 0 } : x);
             t.queue = { ...st.queue, items, running: false }; // never auto-resume a queue
@@ -516,7 +523,7 @@ export class Tabs {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
       launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null, schedule: [],
-      previewPath: null, name: null, running: null, failed: null,
+      previewPath: null, name: null, running: null, failed: null, view: "terminal", chat: null, fgPid: null,
     };
     // zsh marks each command: "C;<command>" when it starts, "D;<exit status>" when it ends.
     term.parser.registerOscHandler(6973, (data) => { this.mark(tab, data); return true; });
@@ -567,9 +574,40 @@ export class Tabs {
       // Typed into the shell (not exec'd) so the tab drops back to a prompt when the AI exits.
       invoke("pty_write", { id: tab.ptyId, data: agentCommand(launch, mode) + "\r" });
     }
+    if (launch === "claude" && localStorage.getItem("fawn.claudeView") === "chat") void this.setView(tab, "chat");
     if (focus || !this.active) this.activate(tab);
     this.save();
     return tab;
+  }
+
+  /** Show a Claude tab as a chat or as its terminal. Both views drive the same running Claude. */
+  async setView(t: Tab, view: "terminal" | "chat", remember = false) {
+    if (view === "chat" && t.launched !== "claude" && t.kind !== "claude") return;
+    if (remember) localStorage.setItem("fawn.claudeView", view);
+    if (view === "chat" && !t.chat) {
+      const { ChatView } = await import("./chat");
+      if (!this.tabs.includes(t)) return;
+      // Two quick calls both waited for the import: the first one builds the view.
+      if (!t.chat) t.chat = new ChatView({
+        running: () => t.kind === "claude",
+        pid: () => (t.kind === "claude" ? t.fgPid : null),
+        cwd: () => t.cwd,
+        lastOutput: () => t.lastOutput,
+        menu: () => screenMenu(this.screenRows(t, 40)),
+        send: (text) => this.sendPrompt(t, text),
+        keys: (data) => { this.answered(t); void invoke("pty_write", { id: t.ptyId, data }); },
+        start: () => void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", "continue") + "\r" }),
+        openFile: (path, line) => this.onFileLink(path.startsWith("~/") ? homeDir + path.slice(1) : path, line ?? 0),
+        openUrl: (url) => this.onLink(url, true),
+        showTerminal: () => void this.setView(t, "terminal", true),
+      });
+      if (!t.chat.el.isConnected) t.el.appendChild(t.chat.el);
+    }
+    t.view = view;
+    this.layout();
+    if (t === this.active) { if (view === "chat") t.chat?.focus(); else t.term.focus(); }
+    this.save();
+    this.onChange();
   }
 
   activate(tab: Tab, touchMru = true) {
@@ -579,7 +617,7 @@ export class Tabs {
     tab.unseen = false;
     if (touchMru) tab.ws.mru = [tab, ...tab.ws.mru.filter((t) => t !== tab)];
     this.layout();
-    tab.term.focus();
+    if (tab.view === "chat" && tab.chat) tab.chat.focus(); else tab.term.focus();
     if (switched) this.onSwitch(tab);
     this.onChange();
   }
@@ -914,6 +952,8 @@ export class Tabs {
       t.el.classList.toggle("left", shown.length === 2 && i === 0);
       t.el.classList.toggle("right", shown.length === 2 && i === 1);
       t.el.classList.toggle("focused", shown.length === 2 && t === this.active);
+      t.el.classList.toggle("chat-on", t.view === "chat" && !!t.chat);
+      t.chat?.show(i >= 0 && t.view === "chat");
     }
     this.host.classList.toggle("split", shown.length === 2);
     for (const t of shown) t.fit.fit();
@@ -1060,6 +1100,7 @@ export class Tabs {
 
   private dispose(tab: Tab) {
     invoke("pty_kill", { id: tab.ptyId });
+    tab.chat?.dispose();
     tab.term.dispose();
     tab.el.remove();
     this.tabs = this.tabs.filter((t) => t !== tab);
@@ -1256,7 +1297,7 @@ export class Tabs {
       const fg = info.fg ?? "";
       if (cwd !== t.cwd || (kind !== "shell" && t.launched !== kind)) changed = true;
       if (kind !== "shell") t.launched = kind; // `claude` typed by hand also makes it a Claude tab
-      t.kind = kind; t.cwd = cwd; t.fg = fg;
+      t.kind = kind; t.cwd = cwd; t.fg = fg; t.fgPid = info.fg_pid ?? null;
     }
     // An agent that talked for a while (>4 s) and has now been quiet for 3 s is done or waiting for you.
     const now = performance.now();
@@ -1290,7 +1331,7 @@ export class Tabs {
         return {
           name: ws.name, root: ws.root,
           active: Math.max(0, list.indexOf(ws.mru[0])),
-          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue, schedule: t.schedule })),
+          tabs: list.map((t) => ({ cwd: t.cwd, launched: t.launched, previewPath: t.previewPath, name: t.name, queue: t.queue, schedule: t.schedule, ...(t.view === "chat" ? { view: "chat" as const } : {}) })),
           expanded: [...ws.expanded],
           commands: ws.commands,
           connections: ws.connections,
