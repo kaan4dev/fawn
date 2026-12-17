@@ -147,8 +147,19 @@ export function screenMenu(lines: string[]): ScreenMenu | null {
   let top = at, bottom = at;
   while (inBlock(raw[top - 1])) top--;
   while (inBlock(raw[bottom + 1])) bottom++;
+  // Numbered options may go on below a rule ("3. Type something." ──── "4. Chat about this").
+  for (;;) {
+    let k = bottom + 1;
+    while (k < raw.length && (RULE(raw[k]) || !raw[k].trim()) && k - bottom < 3) k++;
+    const last = raw[bottom].trim().match(/^(?:[❯›▶→>]\s*)?(\d+)[.)]\s/) ?? raw.slice(top, bottom + 1).reverse().map((l) => l.trim().match(/^(?:[❯›▶→>]\s*)?(\d+)[.)]\s/)).find(Boolean);
+    const next = raw[k]?.trim().match(/^(?:[❯›▶→>]\s*)?(\d+)[.)]\s/);
+    if (k === bottom + 1 || !last || !next || Number(next[1]) !== Number(last[1]) + 1 || indent(raw[k]) !== col) break;
+    bottom = k;
+    while (inBlock(raw[bottom + 1])) bottom++;
+  }
   const options: ScreenMenu["options"] = [];
   for (let i = top; i <= bottom; i++) {
+    if (RULE(raw[i]) || !raw[i].trim()) continue;
     const text = i === at ? m[3] : raw[i].trim();
     // A row at the options' column is an option; a deeper one belongs to the option above it.
     if (i === at || indent(raw[i]) === col || !options.length) options.push({ label: plain(text), picked: i === at });
@@ -206,4 +217,24 @@ export function screenPanel(lines: string[]): ScreenPanel | null {
   // Common indentation off, so the panel's own columns stay aligned.
   const pad = Math.min(...out.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
   return { lines: out.map((l) => l.slice(pad)), footer: raw[f].trim() };
+}
+
+/** The option that lets you answer in your own words ("Type something.", "Other"), or -1. */
+export function freeTextOption(m: ScreenMenu): number {
+  return m.options.findIndex((o) => /^(type something|type your own|type an answer|other)\b/i.test(o.label));
+}
+
+/** What is typed in Claude's message box (the "❯" row between two rules), or null if none is on screen. */
+export function inputBoxText(lines: string[]): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/^\s*❯\s?(.*)$/);
+    if (!m) continue;
+    const ruleAbove = [1, 2, 3].some((d) => RULE(lines[i - d]));
+    if (!ruleAbove) continue;
+    // The box may hold several lines: gather until the rule below.
+    const out = [m[1]];
+    for (let k = i + 1; k < lines.length && !RULE(lines[k]); k++) out.push(lines[k].trim());
+    return out.join(" ").replace(/\s+/g, " ").trim();
+  }
+  return null;
 }

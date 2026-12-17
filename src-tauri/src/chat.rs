@@ -155,7 +155,7 @@ fn tool_input(name: &str, input: &Value) -> Value {
             // File contents and replaced text come back in the result's patch.
             ("Write", "content") => { out.insert("lines".into(), json!(v.as_str().map_or(0, |s| s.lines().count()))); }
             ("Edit" | "MultiEdit", "old_string" | "new_string" | "edits") => {}
-            ("TodoWrite", "todos") => { out.insert(k.clone(), v.clone()); }
+            ("TodoWrite", "todos") | ("AskUserQuestion", "questions") => { out.insert(k.clone(), v.clone()); }
             _ => match v {
                 Value::String(s) => { out.insert(k.clone(), json!(cut(s, 1500))); }
                 Value::Number(_) | Value::Bool(_) => { out.insert(k.clone(), v.clone()); }

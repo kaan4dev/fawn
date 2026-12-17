@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.4
+
+- Answer Claude's questions in your own words from the chat. When a question has "Type something", write your answer in the message box and press Enter (or click Write my own answer…); Fawn picks that option, types it and confirms. Options below a divider ("Chat about this") show as buttons too. The question card in the conversation then shows the question and your answer.
+- Messages no longer merge. Sent quickly one after another, the Enter of one could arrive while Claude was still taking it in, so two messages went as one. Messages now go out one at a time, and if a message is still sitting in Claude's box, Enter is pressed again.
+- The chat catches up the moment Fawn comes to the front (macOS slows windows that are behind others).
+
 ## 0.17.3
 
 - Files in the chat: right-click a file named in a message or a card for Preview, Open in Default App, Reveal in Finder, Copy Path and Add to Message. Pointing at a card's file shows a Finder button. Click still previews it.

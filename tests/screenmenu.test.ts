@@ -71,3 +71,40 @@ describe("screenPanel", () => {
     expect(screenPanel([" Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"])).toBeNull();
   });
 });
+
+import { freeTextOption } from "../src/reply";
+describe("Claude's multiple-choice question", () => {
+  const Q = [
+    "❯ Use the AskUserQuestion tool now",
+    "──────────────────────────────────────────",
+    " ☐ Color ",
+    "",
+    "Which color do I like?",
+    "",
+    "❯ 1. Red",
+    "     Red",
+    "  2. Blue",
+    "     Blue",
+    "  3. Type something.",
+    "──────────────────────────────────────────",
+    "  4. Chat about this",
+    "",
+    "Enter to select · ↑/↓ to navigate · Esc to cancel",
+  ];
+  it("reads all options, also below the rule", () => {
+    const m = screenMenu(Q)!;
+    expect(m.question).toBe("Which color do I like?");
+    expect(m.options.map((o) => o.label)).toEqual(["Red", "Blue", "Type something.", "Chat about this"]);
+    expect(freeTextOption(m)).toBe(2);
+    expect(menuKeys(m, 3)).toEqual(["\x1b[B", "\x1b[B", "\x1b[B", "\r"]);
+  });
+});
+
+import { inputBoxText } from "../src/reply";
+describe("inputBoxText", () => {
+  it("reads Claude's message box", () => {
+    expect(inputBoxText(["⏺ one", "──────────", "❯ Reply with just", "  the word beta", "──────────", "  ⏵⏵ auto mode on"])).toBe("Reply with just the word beta");
+    expect(inputBoxText(["──────────", "❯ ", "──────────"])).toBe("");
+    expect(inputBoxText(["❯ 1. Yes", "  2. No"])).toBeNull();
+  });
+});

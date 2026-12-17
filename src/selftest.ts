@@ -29,6 +29,7 @@ export async function run(tabs: Tabs) {
   const allText = (t: Tab) => { const b = t.term.buffer.active, out: string[] = []; for (let y = 0; y < b.length; y++) out.push(b.getLine(y)?.translateToString(true) ?? ""); return out.join("\n"); };
   let tab: Tab | null = null;
   if (dir.includes("cmds")) return commands(tabs, dir, note, rows, log);
+  if (dir.includes("ask")) return askProbe(tabs, dir, note, rows, log);
   try {
     // Permission prompts on, so the test sees a numbered menu as well.
     localStorage.setItem("fawn.yolo.claude", "off");
@@ -105,6 +106,16 @@ export async function run(tabs: Tabs) {
     const all = await until(() => ["alpha", "beta", "gamma"].every((w) => users().some((u) => u.includes(w))), 90000);
     const allReplies = await until(() => ["alpha", "beta", "gamma"].every((w) => replies().some((r) => r.toLowerCase().includes(w))), 120000);
     note("4 three quick messages", { delivered: !!all, replied: !!allReplies, took_ms: Math.round(performance.now() - s4), notes: pendingNotes() });
+    const merged = () => users().filter((u) => (u.match(/Reply with just the word/g) ?? []).length > 1);
+    note("4 none merged", { ok: merged().length === 0, merged: merged() });
+
+    // 4b. Five messages 150 ms apart: each must arrive on its own.
+    await quiet();
+    const words = ["kilo", "lima", "mike", "november", "oscar"];
+    const s4b = performance.now();
+    for (const w of words) { type(`Reply with just the word ${w}`); await sleep(150); }
+    const five = await until(() => words.every((w) => users().some((u) => u.includes(w))), 120000);
+    note("4b five fast messages", { delivered: !!five, separate: merged().length === 0, merged: merged(), took_ms: Math.round(performance.now() - s4b), notes: pendingNotes() });
 
     // 5. Switch to the terminal and back.
     await quiet();
@@ -230,5 +241,54 @@ async function commands(tabs: Tabs, dir: string, note: (w: string, e?: Record<st
   } catch (e) { note("error", { error: String(e) }); }
   await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
   if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
+  void invoke("quit_app");
+}
+
+/** Claude's multiple-choice question (AskUserQuestion): what the screen shows, and answering in your own words. */
+async function askProbe(tabs: Tabs, dir: string, note: (w: string, e?: Record<string, unknown>) => void, rows: (t: Tab, n?: number) => string[], log: Record<string, unknown>[]) {
+  let t: Tab | null = null;
+  try {
+    const ws = tabs.addWorkspace("selftest", dir);
+    t = await tabs.open(dir, "claude", true, ws, "new");
+    const tab = t;
+    await tabs.setView(tab, "chat");
+    const el = (await until(() => tab.chat?.el, 5000))!;
+    await until(() => tab.kind === "claude", 30000);
+    const trust = await until(() => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => /trust/i.test(b.textContent ?? "")), 20000);
+    trust?.click();
+    await until(() => !el.querySelector(".chat-ask") && performance.now() - tab.lastOutput > 1500, 20000);
+    const input = el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+    input.value = "Use the AskUserQuestion tool now to ask me one question: which color do I like, with the options Red and Blue. After I answer, reply with just my answer in capital letters.";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const card = await until(() => el.querySelector(".chat-ask") || /Type something/.test(rows(tab, 40).join("\n")), 60000);
+    await sleep(1500);
+    {
+      const b = tab.term.buffer.active, raw: string[] = [];
+      for (let y = b.baseY; y < b.baseY + tab.term.rows; y++) raw.push(b.getLine(y)?.translateToString(true) ?? "");
+      const { screenMenu } = await import("./reply");
+      note("raw screen + parser", { raw: raw.slice(-40), parsed: screenMenu(raw.slice(-40)), live: el.querySelector(".chat-live")?.innerHTML.slice(0, 300), state: el.querySelector(".chat-state")?.textContent });
+    }
+    note("question on screen", { card: !!card, question: el.querySelector(".chat-ask-q")?.textContent, buttons: [...el.querySelectorAll(".chat-ask-opts button")].map((b) => b.textContent), screen: rows(tab, 30) });
+    const free = [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => /type|other|own/i.test(b.textContent ?? ""));
+    note("free text option", { found: !!free, label: free?.textContent });
+    // Answer in our own words from the chat's message box.
+    input.value = "green please";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(2500);
+    note("after typing an answer", { box: input.value, state: el.querySelector(".chat-state")?.textContent, screen: rows(tab, 24) });
+    const r = await until(() => [...el.querySelectorAll(".chat-md")].some((x) => /GREEN/.test(x.textContent ?? "")), 40000);
+    note("claude got the typed answer", { ok: !!r, lastReply: [...el.querySelectorAll(".chat-md")].slice(-1)[0]?.textContent?.slice(0, 120), card: [...el.querySelectorAll(".chat-answered")].map((c) => c.textContent), screen: r ? undefined : rows(tab, 24) });
+    // A second question, answered with a button.
+    await until(() => !el.querySelector(".chat-ask") && performance.now() - tab.lastOutput > 1500, 20000);
+    input.value = "Use the AskUserQuestion tool again: which fruit do I like, options Apple and Banana. Then reply with just my answer in capital letters.";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const banana = await until(() => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => b.textContent === "Banana"), 60000);
+    note("second question", { buttons: [...el.querySelectorAll(".chat-ask-opts button")].map((b) => b.textContent) });
+    banana?.click();
+    const r2 = await until(() => [...el.querySelectorAll(".chat-md")].some((x) => /BANANA/.test(x.textContent ?? "")), 40000);
+    note("claude got the clicked answer", { ok: !!r2, card: [...el.querySelectorAll(".chat-answered")].map((c) => c.textContent), screen: r2 ? undefined : rows(tab, 24) });
+  } catch (e) { note("error", { error: String(e) }); }
+  await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
+  if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x1b" }); await sleep(300); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
   void invoke("quit_app");
 }

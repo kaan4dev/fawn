@@ -9,7 +9,7 @@ import { marked } from "marked";
 import { safeHtml, neuterLinks, escapeHtml } from "./util";
 import { icon } from "./icons";
 import { acceptFiles } from "./attachfield";
-import { menuKeys, type ScreenMenu, type ScreenPanel } from "./reply";
+import { menuKeys, freeTextOption, inputBoxText, type ScreenMenu, type ScreenPanel } from "./reply";
 
 type Item =
   | { k: "user"; text: string; images: number; ts?: string }
@@ -71,9 +71,10 @@ export function spinnerText(rows: string[]): string {
   return "";
 }
 
+const PLACEHOLDER = "Message Claude…  / for commands, paste images or drop files";
 const keyOf = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 48);
 
-interface Pending { text: string; key: string; el: HTMLElement; note: HTMLElement; sent: number; done: boolean }
+interface Pending { text: string; key: string; el: HTMLElement; note: HTMLElement; sent: number; done: boolean; queued: boolean }
 
 function seconds(ms: number): string {
   const s = Math.round(ms / 1000);
@@ -103,10 +104,11 @@ export class ChatView {
   private fastUntil = 0;
 
   constructor(private host: ChatHost) {
+    ChatView.wakeAll.add(this);
     this.scroller.append(this.feed, this.live);
     const composer = el("div", "chat-composer");
     this.input.rows = 1;
-    this.input.placeholder = "Message Claude…  / for commands, paste images or drop files";
+    this.input.placeholder = PLACEHOLDER;
     this.input.spellcheck = false;
     acceptFiles(this.input);
     this.input.addEventListener("input", () => this.autosize());
@@ -146,6 +148,14 @@ export class ChatView {
 
   focus() { this.input.focus(); }
 
+  /** macOS slows timers in a window that is behind others: catch up the moment Fawn is in front. */
+  private static wakeAll = new Set<ChatView>();
+  static {
+    const wake = () => { for (const v of ChatView.wakeAll) if (v.visible) void v.tick(true); };
+    addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+  }
+
   /** A path as written in the chat (~/x, relative to the project, absolute) as an absolute one. */
   private abs(p: string): string {
     if (p.startsWith("~/")) return this.host.home() + p.slice(1);
@@ -162,13 +172,22 @@ export class ChatView {
     if (on) void this.tick();
   }
 
-  dispose() { this.visible = false; clearTimeout(this.timer); this.el.remove(); }
+  dispose() { this.visible = false; clearTimeout(this.timer); this.el.remove(); ChatView.wakeAll.delete(this); }
 
   private submit() {
     const text = this.input.value.trim();
     if (!text) return;
-    // An open menu would take the message's Enter as its answer: answer it first.
-    if (this.host.running() && this.host.menu()) {
+    // A question that takes an answer in your own words: what you write is that answer.
+    const open = this.host.running() ? this.host.menu() : null;
+    const free = open ? freeTextOption(open) : -1;
+    if (open && free >= 0) {
+      this.input.value = "";
+      this.autosize();
+      void this.answerFree(open, free, text);
+      return;
+    }
+    // Any other menu would take the message's Enter as its answer: answer it first.
+    if (open) {
       const ask = this.live.querySelector<HTMLElement>(".chat-ask");
       ask?.classList.remove("nudge"); void ask?.offsetWidth; ask?.classList.add("nudge");
       this.state.textContent = "Answer Claude's question first. Your message is kept.";
@@ -177,6 +196,20 @@ export class ChatView {
     this.input.value = "";
     this.autosize();
     void this.deliver(this.addPending(text));
+  }
+
+  /** Answer a menu in your own words: go to its "Type something" option, type, press Enter. */
+  private async answerFree(m: ScreenMenu, index: number, text: string) {
+    const keys = menuKeys(m, index).slice(0, -1);
+    for (const k of keys) { this.host.keys(k); await new Promise((r) => setTimeout(r, 80)); }
+    await new Promise((r) => setTimeout(r, 250));
+    this.host.keys(text.replace(/\s*\n\s*/g, " "));
+    await new Promise((r) => setTimeout(r, 200));
+    this.host.keys("\r");
+    this.input.placeholder = PLACEHOLDER;
+    this.menuSig = "x";
+    this.fastUntil = performance.now() + 10000;
+    void this.tick(true);
   }
 
   /** Close a command's panel (Esc) so a message reaches Claude's message box. */
@@ -195,7 +228,7 @@ export class ChatView {
     wrap.append(b, note);
     this.feed.querySelector(".chat-empty")?.remove();
     this.feed.append(wrap);
-    const p: Pending = { text, key: keyOf(text), el: wrap, note, sent: 0, done: false };
+    const p: Pending = { text, key: keyOf(text), el: wrap, note, sent: 0, done: false, queued: false };
     this.pending.push(p);
     this.stick(true);
     return p;
@@ -214,7 +247,15 @@ export class ChatView {
     return "timeout";
   }
 
-  private async deliver(p: Pending) {
+  /** Messages go out one at a time: the next only once Claude has taken the previous one. */
+  private outbox: Promise<void> = Promise.resolve();
+  private deliver(p: Pending): Promise<void> {
+    const run = this.outbox.then(() => this.deliverNow(p));
+    this.outbox = run.catch(() => {});
+    return run;
+  }
+
+  private async deliverNow(p: Pending) {
     p.el.classList.remove("failed");
     if (!this.host.running()) {
       // Never type a message into the shell: start Claude and wait until it can take it.
@@ -230,6 +271,17 @@ export class ChatView {
     this.fastUntil = performance.now() + 20000;
     this.host.send(p.text);
     void this.tick(true);
+    // Until Claude has it: its message box empties (sent, or queued while it works). If our text
+    // still sits there, the Enter came too early (Claude was still taking the paste): press it again.
+    const end = performance.now() + 4000;
+    let nudged = false;
+    while (performance.now() < end && !p.done && !p.queued) {
+      await new Promise((r) => setTimeout(r, 200));
+      const box = inputBoxText(this.host.rows());
+      if (box === "") break;
+      const ours = !!box && (box.includes(p.key.slice(0, 24)) || /\[Pasted text/.test(box));
+      if (ours && !nudged && performance.now() - p.sent > 700) { this.host.keys("\r"); nudged = true; }
+    }
     // Not in Claude's transcript after a while, and Claude is not busy (it queues while busy): say so.
     const check = () => {
       if (p.done) return;
@@ -258,7 +310,7 @@ export class ChatView {
     const k = keyOf(text);
     const p = this.pending.find((x) => !x.done && (k.startsWith(x.key) || x.key.startsWith(k)));
     if (!p) return false;
-    if (queued) { p.note.textContent = "Queued: Claude reads it when it finishes"; p.el.classList.remove("failed"); return true; }
+    if (queued) { p.queued = true; p.note.textContent = "Queued: Claude reads it when it finishes"; p.el.classList.remove("failed"); return true; }
     p.done = true;
     p.el.remove();
     this.pending = this.pending.filter((x) => x !== p);
@@ -478,7 +530,11 @@ export class ChatView {
       case "WebFetch": c = this.card("open", "Read", str(i.url)); break;
       case "WebSearch": c = this.card("open", "Searched the web for", str(i.query)); break;
       case "Agent": case "Task": c = this.card("queue", "Agent", str(i.description) || str(i.subagent_type)); break;
-      case "AskUserQuestion": c = this.card("notes", "Asked you", ""); break;
+      case "AskUserQuestion": {
+        const qs = (i.questions as { question?: string }[] | undefined) ?? [];
+        c = this.card("notes", "Asked you", qs.map((q) => q.question ?? "").filter(Boolean).join(" · "));
+        break;
+      }
       default: {
         const name = it.name.startsWith("mcp__") ? it.name.split("__").slice(2).join(" ") : it.name;
         const first = Object.values(i).find((v) => typeof v === "string") as string | undefined;
@@ -495,6 +551,14 @@ export class ChatView {
     if (!card) return;
     const name = this.toolNames.get(it.id) ?? "";
     if (card.classList.contains("chat-row")) { if (it.err) card.classList.add("failed"); return; }
+    if (name === "AskUserQuestion") {
+      // "User has answered your questions: "Which color?"="Green". …" → the answers.
+      const ans = [...it.text.matchAll(/"([^"]*)"\s*=\s*"([^"]*)"/g)].map((x) => x[2]);
+      const stat = card.querySelector<HTMLElement>(".chat-stat")!;
+      stat.textContent = ans.length ? "You: " + ans.join(" · ") : it.err ? "No answer" : "";
+      card.classList.add("chat-answered");
+      return;
+    }
     const head = card.querySelector<HTMLElement>(".chat-head")!;
     const stat = card.querySelector<HTMLElement>(".chat-stat")!;
     stat.textContent = "";
@@ -580,8 +644,18 @@ export class ChatView {
     const detail = m.detail.map((l) => l.trim()).filter(Boolean);
     if (detail.length) box.append(el("pre", "chat-ask-detail", detail.join("\n")));
     const btns = el("div", "chat-ask-opts");
+    const free = freeTextOption(m);
+    if (free >= 0) box.append(el("div", "chat-ask-hint", "Pick an answer, or write your own below and press Enter."));
     m.options.forEach((o, k) => {
-      const b = el("button", o.picked ? "pri" : "", o.label);
+      const b = el("button", o.picked ? "pri" : "", k === free ? "Write my own answer…" : o.label);
+      if (k === free) {
+        b.addEventListener("click", () => {
+          this.input.placeholder = "Your answer to Claude's question…";
+          this.input.focus();
+        });
+        btns.append(b);
+        return;
+      }
       b.addEventListener("click", () => {
         btns.querySelectorAll("button").forEach((x) => (x.disabled = true));
         // Move the menu's cursor there and press Enter, one key at a time so none is merged.
