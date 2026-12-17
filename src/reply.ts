@@ -122,7 +122,7 @@ export interface ScreenMenu {
 /** Words that only a menu's footer or prompt uses, never Claude's message box. */
 const MENU_HINT = /enter to (select|confirm|submit|continue)|esc to (cancel|go back|exit)|to navigate|↑\s*\/?\s*↓|tab to amend|do you want|would you like|proceed\?|allow .*\?/i;
 const MARK = /^(\s*)([❯›▶→>])\s+(\S.*)$/;
-const RULE = (s: string | undefined) => !!s && /[─━]{6,}/.test(s) && /^[\s─━-]+$/.test(s);
+const RULE = (s: string | undefined) => !!s && /[─━▔▁═]{6,}/.test(s) && /^[\s─━▔▁═-]+$/.test(s);
 
 /**
  * The open menu on an agent's screen, numbered ("❯ 1. Yes  2. No") or not ("❯ No, exit
@@ -174,4 +174,36 @@ export function menuKeys(m: ScreenMenu, index: number): string[] {
   const from = Math.max(0, m.options.findIndex((o) => o.picked));
   const d = index - from;
   return [...Array(Math.abs(d)).fill(d > 0 ? "\x1b[B" : "\x1b[A"), "\r"];
+}
+
+export interface ScreenPanel {
+  /** The panel's rows as drawn, without the footer. */
+  lines: string[];
+  /** Its key help ("←/→ to switch · Esc to close"). */
+  footer: string;
+}
+
+const PANEL_FOOTER = /esc to (close|go back|exit|dismiss)/i;
+
+/**
+ * A panel Claude draws over its message box for a command (/usage, /model, /config, /status…):
+ * it ends with a key help line that closes it with Esc. Not a menu (that is `screenMenu`).
+ */
+export function screenPanel(lines: string[]): ScreenPanel | null {
+  if (screenMenu(lines)) return null;
+  const raw = lines.slice(-45).map((l) => l.replace(/\s+$/, ""));
+  let f = -1;
+  for (let i = raw.length - 1; i >= Math.max(0, raw.length - 6); i--) if (PANEL_FOOTER.test(raw[i])) { f = i; break; }
+  if (f < 0) return null;
+  const out: string[] = [];
+  for (let k = f - 1; k >= 0 && out.length < 34; k--) {
+    if (RULE(raw[k])) break;
+    out.unshift(raw[k]);
+  }
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  if (!out.length) return null;
+  // Common indentation off, so the panel's own columns stay aligned.
+  const pad = Math.min(...out.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
+  return { lines: out.map((l) => l.slice(pad)), footer: raw[f].trim() };
 }

@@ -9,7 +9,7 @@ import { marked } from "marked";
 import { safeHtml, neuterLinks, escapeHtml } from "./util";
 import { icon } from "./icons";
 import { acceptFiles } from "./attachfield";
-import { menuKeys, type ScreenMenu } from "./reply";
+import { menuKeys, type ScreenMenu, type ScreenPanel } from "./reply";
 
 type Item =
   | { k: "user"; text: string; images: number; ts?: string }
@@ -33,6 +33,8 @@ export interface ChatHost {
   /** Last terminal output, performance.now() time: Claude redraws its spinner while it works. */
   lastOutput(): number;
   menu(): ScreenMenu | null;
+  /** A panel a command opened (/usage, /model…), closed with Esc. */
+  panel(): ScreenPanel | null;
   /** The terminal's bottom rows: Claude's spinner line says what it is doing. */
   rows(): string[];
   send(text: string): void;
@@ -128,6 +130,9 @@ export class ChatView {
 
   focus() { this.input.focus(); }
 
+  /** Something was typed into Claude from outside the chat (a quick command): look sooner. */
+  poke() { this.fastUntil = performance.now() + 8000; void this.tick(true); }
+
   show(on: boolean) {
     this.visible = on;
     clearTimeout(this.timer);
@@ -149,6 +154,14 @@ export class ChatView {
     this.input.value = "";
     this.autosize();
     void this.deliver(this.addPending(text));
+  }
+
+  /** Close a command's panel (Esc) so a message reaches Claude's message box. */
+  private async closePanel() {
+    if (!this.host.running() || !this.host.panel()) return;
+    this.host.keys("\x1b");
+    const end = performance.now() + 2500;
+    while (this.host.panel() && performance.now() < end) await new Promise((r) => setTimeout(r, 100));
   }
 
   private addPending(text: string): Pending {
@@ -188,6 +201,7 @@ export class ChatView {
       if (r !== "ready") return this.fail(p, r === "menu" ? "Claude asked something first. Answer it above, then retry." : "Claude did not start. Look at the terminal.");
     }
     if (p.done) return;
+    await this.closePanel();
     p.note.textContent = "Sending…";
     p.sent = performance.now();
     this.fastUntil = performance.now() + 20000;
@@ -234,7 +248,7 @@ export class ChatView {
   }
 
   private working(): boolean {
-    if (!this.host.running() || this.host.menu()) return false;
+    if (!this.host.running() || this.host.menu() || this.host.panel()) return false;
     return !!spinnerText(this.host.rows()) || performance.now() - this.host.lastOutput() < 1500;
   }
 
@@ -466,6 +480,7 @@ export class ChatView {
 
   private drawLive() {
     const menu = this.host.running() ? this.host.menu() : null;
+    const panel = this.host.running() && !menu ? this.host.panel() : null;
     const working = this.working();
     const spin = working ? spinnerText(this.host.rows()) : "";
     if (working) this.fastUntil = Math.max(this.fastUntil, performance.now() + 3000);
@@ -473,14 +488,30 @@ export class ChatView {
     this.state.className = "chat-state" + (menu ? " asking" : working ? " busy" : "");
     if (!this.state.textContent?.startsWith("Answer") || !menu)
       this.state.textContent = menu ? "Waiting for you" : working ? (spin || "Working") : this.host.running() ? "" : "Claude is not running";
-    const sig = menu ? JSON.stringify(menu) : working ? "busy:" + spin : "";
+    const sig = menu ? JSON.stringify(menu) : panel ? "panel:" + panel.lines.join("\n") : working ? "busy:" + spin : "";
     if (sig === this.menuSig) return;
     const wasBottom = this.atBottom();
     this.menuSig = sig;
     this.live.replaceChildren();
     if (menu) this.live.append(this.menuCard(menu));
+    else if (panel) this.live.append(this.panelCard(panel));
     else if (working) this.live.append(el("div", "chat-working", spin || "Claude is working…"));
     if (wasBottom) this.stick(true);
+  }
+
+  /** What a command shows in Claude's terminal (/usage, /model…), mirrored while it is open. */
+  private panelCard(p: ScreenPanel): HTMLElement {
+    const box = el("div", "chat-card chat-panel");
+    box.append(el("pre", "chat-out", p.lines.join("\n")));
+    const bar = el("div", "chat-panel-bar");
+    bar.append(el("span", "chat-panel-keys", p.footer));
+    const close = el("button", "", "Close (Esc)");
+    close.addEventListener("click", () => { this.host.keys("\x1b"); this.menuSig = "x"; this.fastUntil = performance.now() + 3000; });
+    const term = el("button", "", "Show terminal");
+    term.addEventListener("click", () => this.host.showTerminal());
+    bar.append(close, term);
+    box.append(bar);
+    return box;
   }
 
   private menuCard(m: ScreenMenu): HTMLElement {

@@ -28,6 +28,7 @@ export async function run(tabs: Tabs) {
   };
   const allText = (t: Tab) => { const b = t.term.buffer.active, out: string[] = []; for (let y = 0; y < b.length; y++) out.push(b.getLine(y)?.translateToString(true) ?? ""); return out.join("\n"); };
   let tab: Tab | null = null;
+  if (dir.includes("cmds")) return commands(tabs, dir, note, rows, log);
   try {
     // Permission prompts on, so the test sees a numbered menu as well.
     localStorage.setItem("fawn.yolo.claude", "off");
@@ -162,5 +163,52 @@ export async function run(tabs: Tabs) {
   if (tab) note("terminal screen", { screen: rows(tab, 24) });
   await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
   if (tab) { await invoke("pty_write", { id: tab.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: tab.ptyId, data: "\x03" }); await sleep(800); }
+  void invoke("quit_app");
+}
+
+/** Quick commands (the buttons under the terminals) sent while the chat view is open. */
+async function commands(tabs: Tabs, dir: string, note: (w: string, e?: Record<string, unknown>) => void, rows: (t: Tab, n?: number) => string[], log: Record<string, unknown>[]) {
+  let t: Tab | null = null;
+  try {
+    const ws = tabs.addWorkspace("selftest", dir);
+    t = await tabs.open(dir, "claude", true, ws, "new");
+    const tab = t;
+    await tabs.setView(tab, "chat");
+    const el = (await until(() => tab.chat?.el, 5000))!;
+    const feedText = () => el.querySelector(".chat-feed")?.textContent ?? "";
+    await until(() => tab.kind === "claude", 30000);
+    const trust = await until(() => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => /trust/i.test(b.textContent ?? "")), 20000);
+    trust?.click();
+    await until(() => !el.querySelector(".chat-ask") && performance.now() - tab.lastOutput > 1500, 20000);
+    await sleep(1500);
+    for (const cmd of ["/hello", "/usage", "/clear", "/hello"]) {
+      const before = feedText();
+      tabs.send(cmd);
+      await sleep(cmd === "/hello" ? 9000 : 4000);
+      note(`quick command ${cmd}`, {
+        feedChanged: feedText() !== before,
+        feedTail: feedText().slice(-160),
+        live: el.querySelector(".chat-live")?.textContent?.slice(0, 160),
+        state: el.querySelector(".chat-state")?.textContent,
+        screen: rows(tab, 16),
+      });
+      if (cmd === "/usage") {
+        const card = el.querySelector(".chat-panel");
+        note("usage panel in chat", { shown: !!card, text: card?.querySelector("pre")?.textContent?.slice(0, 120) });
+        [...el.querySelectorAll<HTMLButtonElement>(".chat-panel button")].find((b) => /close/i.test(b.textContent ?? ""))?.click();
+        note("usage panel closed", { ok: !!(await until(() => !el.querySelector(".chat-panel"), 5000)) });
+      }
+    }
+    // A message written while a panel is open: the panel closes and the message arrives.
+    tabs.send("/usage");
+    await until(() => el.querySelector(".chat-panel"), 6000);
+    const input = el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+    input.value = "Reply with just the word panelgone";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const got = await until(() => [...el.querySelectorAll(".chat-md")].some((r) => /panelgone/i.test(r.textContent ?? "")), 40000);
+    note("message while a panel is open", { delivered: !!got, panelLeft: !!el.querySelector(".chat-panel") });
+  } catch (e) { note("error", { error: String(e) }); }
+  await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
+  if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
   void invoke("quit_app");
 }

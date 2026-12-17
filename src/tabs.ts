@@ -9,7 +9,7 @@ import { smartJoin, Row } from "./copy";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { findPaths } from "./pathlib";
-import { questionOf, screenAsk, screenMenu } from "./reply";
+import { questionOf, screenAsk, screenMenu, screenPanel } from "./reply";
 import type { ChatView } from "./chat";
 import { due, nextAt, type Scheduled } from "./schedulelib";
 
@@ -609,6 +609,7 @@ export class Tabs {
         lastOutput: () => t.lastOutput,
         menu: () => screenMenu(this.screenRows(t, 40)),
         rows: () => this.screenRows(t, 14),
+        panel: () => screenPanel(this.screenRows(t, 45)),
         send: (text) => this.sendPrompt(t, text),
         keys: (data) => { this.answered(t); void invoke("pty_write", { id: t.ptyId, data }); },
         start: () => void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", t.session ? { session: t.session } : "continue") + "\r" }),
@@ -1087,7 +1088,7 @@ export class Tabs {
     // lets their input settle first.
     invoke("pty_write", { id: t.ptyId, data: cmd });
     setTimeout(() => invoke("pty_write", { id: t.ptyId, data: "\r" }), 80);
-    t.term.focus();
+    if (t.view === "chat" && t.chat) { t.chat.focus(); t.chat.poke(); } else t.term.focus();
   }
 
   /** Run a saved command in a new terminal named after it. */

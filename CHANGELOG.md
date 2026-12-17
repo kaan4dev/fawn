@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.2
+
+- Quick commands work in the chat view. Commands that open a panel in Claude's terminal (/usage, /model, /config, /status…) now show that panel in the chat, with Close (Esc) and Show terminal; before, nothing appeared and the next message went into the panel. A message written while a panel is open closes it first, then goes to Claude. Commands like /park and /clear showed already; the chat now looks for their result right away.
+
 ## 0.17.1
 
 Chat view fixes, found by testing it end to end against a real Claude:

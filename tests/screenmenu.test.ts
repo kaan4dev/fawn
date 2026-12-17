@@ -49,3 +49,25 @@ describe("screenMenu", () => {
     expect(screenMenu(["> hello", "1. not a menu"])).toBeNull();
   });
 });
+
+import { screenPanel } from "../src/reply";
+describe("screenPanel", () => {
+  it("reads the /usage panel", () => {
+    const p = screenPanel([
+      "❯ /usage",
+      "────────────────────────────────────────",
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  Estimated cost:         $0.0025",
+      "  Total duration (API):   0s",
+      "  Usage by model:",
+      "  ←/→ to switch · r to retry · d to show day · Esc to close",
+    ]);
+    expect(p?.lines[0]).toBe("Estimated cost:         $0.0025");
+    expect(p?.lines.length).toBe(3);
+    expect(p?.footer).toContain("Esc to close");
+  });
+  it("is not a working Claude or a menu", () => {
+    expect(screenPanel(["✻ Thinking… (3s · esc to interrupt)"])).toBeNull();
+    expect(screenPanel([" Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"])).toBeNull();
+  });
+});
