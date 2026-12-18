@@ -1010,3 +1010,9 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .chat-md code.chat-link, .chat-user .chat-link { text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.18); text-underline-offset: 2px; }
 .chat-ask-hint { margin-top: 6px; font-size: 11.5px; color: var(--muted); }
 .chat-answered .chat-stat { color: var(--text); max-width: 55%; }
+.chat-user { position: relative; }
+.chat-edit { position: absolute; left: -46px; top: 50%; transform: translateY(-50%); display: none; font-size: 11px; color: var(--muted); padding: 2px 7px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--hair); background: var(--ink); }
+.chat-user:hover .chat-edit { display: block; }
+.chat-edit:hover { color: var(--text); background: var(--select); }
+.chat-user.pending .chat-edit { display: none; }
+.rewound { opacity: 0.35; }

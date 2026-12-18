@@ -21,7 +21,7 @@ type Item =
   | { k: "end"; ms: number | null }
   | { k: "compact" };
 
-interface Chunk { items: Item[]; next: number; partial: boolean; reset: boolean }
+interface Chunk { items: Item[]; next: number; partial: boolean; reset: boolean; last: string | null }
 interface Source { session: string; path: string }
 
 export interface ChatHost {
@@ -36,7 +36,7 @@ export interface ChatHost {
   /** A panel a command opened (/usage, /model…), closed with Esc. */
   panel(): ScreenPanel | null;
   /** The terminal's bottom rows: Claude's spinner line says what it is doing. */
-  rows(): string[];
+  rows(n?: number): string[];
   send(text: string): void;
   keys(data: string): void;
   start(): void;
@@ -74,7 +74,7 @@ export function spinnerText(rows: string[]): string {
 const PLACEHOLDER = "Message Claude…  / for commands, paste images or drop files";
 const keyOf = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 48);
 
-interface Pending { text: string; key: string; el: HTMLElement; note: HTMLElement; sent: number; done: boolean; queued: boolean }
+interface Pending { text: string; key: string; el: HTMLElement; note: HTMLElement; sent: number; done: boolean; queued: boolean; now: boolean }
 
 function seconds(ms: number): string {
   const s = Math.round(ms / 1000);
@@ -91,6 +91,8 @@ export class ChatView {
   private state = el("span", "chat-state");
   private src: Source | null = null;
   private offset = 0;
+  /** The last line of the conversation read so far: a line that does not follow it is a rewind. */
+  private last: string | null = null;
   private timer = 0;
   private visible = false;
   private reading = false;
@@ -201,6 +203,110 @@ export class ChatView {
     void this.deliver(this.addPending(text));
   }
 
+  /**
+   * Keep a message here until Claude is free (it reads queued messages only when its turn ends
+   * anyway), so it can be edited or removed meanwhile. Send now hands it to Claude's own queue.
+   */
+  private heldUI(p: Pending) {
+    if (p.el.classList.contains("held")) return;
+    p.el.classList.add("held");
+    p.note.replaceChildren(document.createTextNode("Waiting for Claude to finish "));
+    const edit = el("button", "", "Edit"), remove = el("button", "", "Remove"), now = el("button", "", "Send now");
+    const drop = (back: boolean) => {
+      p.done = true; p.el.remove();
+      this.pending = this.pending.filter((x) => x !== p);
+      if (back) { this.input.value = this.input.value ? p.text + "\n" + this.input.value : p.text; this.autosize(); this.input.focus(); }
+    };
+    edit.addEventListener("click", () => drop(true));
+    remove.addEventListener("click", () => drop(false));
+    now.title = "Give it to Claude now; Claude reads it when its current step ends";
+    now.addEventListener("click", () => { p.now = true; });
+    p.note.append(edit, remove, now);
+  }
+
+  private async hold(p: Pending) {
+    this.heldUI(p);
+    let idleSince = 0;
+    while (!p.done) {
+      await new Promise((r) => setTimeout(r, 300));
+      if (!this.host.running()) return;
+      const asking = !!this.host.menu();
+      if (p.now && !asking) break;
+      const free = !this.working() && !asking && !this.host.panel();
+      idleSince = free ? idleSince || performance.now() : 0;
+      if (idleSince && performance.now() - idleSince > 1200) break;
+    }
+    if (!p.done) { p.el.classList.remove("held"); p.note.textContent = "Sending…"; }
+  }
+
+  private async waitFor(f: () => boolean, ms: number): Promise<boolean> {
+    const end = performance.now() + ms;
+    while (performance.now() < end) { if (f()) return true; await new Promise((r) => setTimeout(r, 100)); }
+    return f();
+  }
+
+  /**
+   * Edit a message Claude already answered: Claude's rewind (Esc Esc) goes back to before it.
+   * Fawn finds the message in Claude's list and opens it; you choose in the menu that follows
+   * (go back, summarize, or never mind; restoring code is never picked for you). The message
+   * then comes back to the box here to edit.
+   */
+  private async editSent(bubble: HTMLElement, text: string) {
+    if (!this.host.running() || this.working() || this.host.menu()) { this.state.textContent = "Wait until Claude is done, then edit."; return; }
+    await this.closePanel();
+    const LIST = /restore the code and\/or conversation to the point before/i;
+    const listRows = () => { const r = this.host.rows(45); const h = r.findIndex((l) => LIST.test(l)); return h < 0 ? null : r.slice(h + 1); };
+    const listOpen = () => !!listRows();
+    this.host.keys("\x1b"); await new Promise((r) => setTimeout(r, 250)); this.host.keys("\x1b");
+    if (!(await this.waitFor(listOpen, 3000))) { this.state.textContent = "Claude did not open its list of messages. Use the terminal to edit."; return; }
+    const want = keyOf(text.split("\n")[0]).slice(0, 28).toLowerCase();
+    const selected = () => {
+      const rows = listRows() ?? [];
+      for (const l of rows) { const m = l.match(/^\s*❯\s+(.*)$/); if (m) return keyOf(m[1]).toLowerCase(); }
+      return "";
+    };
+    // The same words may have been sent more than once: skip the later copies.
+    const same = [...this.feed.querySelectorAll<HTMLElement>(".chat-user")].filter((u) => !u.closest(".rewound") && keyOf((u.firstChild?.textContent ?? "").split("\n")[0]).slice(0, 28).toLowerCase() === want);
+    let skip = Math.max(0, same.length - 1 - same.indexOf(bubble));
+    let found = false, lastSel = "", stuck = 0;
+    for (let k = 0; k < 150; k++) {
+      const sel = selected();
+      const hit = !!sel && (sel.startsWith(want) || want.startsWith(sel.replace(/…$/, "")));
+      if (hit && skip === 0) { found = true; break; }
+      if (hit && sel !== lastSel) skip--;
+      // At the top of the list the selection stops moving.
+      stuck = sel === lastSel && k > 0 ? stuck + 1 : 0;
+      if (stuck > 3) break;
+      lastSel = sel;
+      this.host.keys("\x1b[A");
+      await new Promise((r) => setTimeout(r, 110));
+    }
+    if (!found) { this.host.keys("\x1b"); this.state.textContent = "That message is not in Claude's list (it may be before a compaction)."; return; }
+    this.host.keys("\r");
+    this.rewinding = { bubble, text };
+    this.fastUntil = performance.now() + 60000;
+    void this.tick(true);
+  }
+  private rewinding: { bubble: HTMLElement; text: string } | null = null;
+
+  /** After the rewind menu: the message is back in Claude's box; bring it here to edit. */
+  private async afterRewind() {
+    const r = this.rewinding;
+    if (!r || this.host.menu()) return;
+    this.rewinding = null;
+    await new Promise((res) => setTimeout(res, 400));
+    const box = inputBoxText(this.host.rows());
+    if (!box) return; // Never mind, or summarized
+    this.host.keys("\x7f".repeat(Math.min(r.text.length + 40, 4000)));
+    // What follows that message is no longer in the conversation.
+    let n: Element | null = r.bubble;
+    while (n) { n.classList.add("rewound"); n = n.nextElementSibling; }
+    this.input.value = r.text;
+    this.autosize();
+    this.input.focus();
+    this.state.textContent = "Edit your message and press Enter.";
+  }
+
   /** Answer a menu in your own words: go to its "Type something" option, type, press Enter. */
   private async answerFree(m: ScreenMenu, index: number, text: string) {
     const keys = menuKeys(m, index).slice(0, -1);
@@ -231,7 +337,7 @@ export class ChatView {
     wrap.append(b, note);
     this.feed.querySelector(".chat-empty")?.remove();
     this.feed.append(wrap);
-    const p: Pending = { text, key: keyOf(text), el: wrap, note, sent: 0, done: false, queued: false };
+    const p: Pending = { text, key: keyOf(text), el: wrap, note, sent: 0, done: false, queued: false, now: false };
     this.pending.push(p);
     this.stick(true);
     return p;
@@ -253,6 +359,8 @@ export class ChatView {
   /** Messages go out one at a time: the next only once Claude has taken the previous one. */
   private outbox: Promise<void> = Promise.resolve();
   private deliver(p: Pending): Promise<void> {
+    // Behind a busy Claude or another message: show it as waiting (editable) right away.
+    if (this.host.running() && (this.working() || this.host.menu() || this.pending.some((x) => x !== p && !x.done && !x.queued && x.sent === 0))) this.heldUI(p);
     const run = this.outbox.then(() => this.deliverNow(p));
     this.outbox = run.catch(() => {});
     return run;
@@ -268,8 +376,10 @@ export class ChatView {
       if (r !== "ready") return this.fail(p, r === "menu" ? "Claude asked something first. Answer it above, then retry." : "Claude did not start. Look at the terminal.");
     }
     if (p.done) return;
+    // While Claude works (or asks something), the message waits here, where it can still be edited.
+    if (this.host.running() && (this.working() || this.host.menu())) { await this.hold(p); if (p.done) return; }
     await this.closePanel();
-    p.note.textContent = "Sending…";
+    p.el.classList.remove("held"); p.note.textContent = "Sending…";
     p.sent = performance.now();
     this.fastUntil = performance.now() + 20000;
     this.host.send(p.text);
@@ -313,7 +423,7 @@ export class ChatView {
     const k = keyOf(text);
     const p = this.pending.find((x) => !x.done && (k.startsWith(x.key) || x.key.startsWith(k)));
     if (!p) return false;
-    if (queued) { p.queued = true; p.note.textContent = "Queued: Claude reads it when it finishes"; p.el.classList.remove("failed"); return true; }
+    if (queued) { p.queued = true; p.el.classList.remove("failed"); p.note.textContent = "Queued: Claude reads it when its current step ends"; return true; }
     p.done = true;
     p.el.remove();
     this.pending = this.pending.filter((x) => x !== p);
@@ -352,13 +462,15 @@ export class ChatView {
     this.timer = window.setTimeout(() => void this.tick(), fast ? 300 : 1500);
   }
 
-  private async read() {
+  private async read(): Promise<void> {
     const src = this.host.running() || !this.src ? await invoke<Source | null>("chat_source", { pid: this.host.pid(), cwd: this.host.cwd() }) : this.src;
     if (!src) { if (!this.src) this.empty(); return; }
-    if (!this.src || src.path !== this.src.path) { this.src = src; this.offset = 0; this.clear(); }
+    if (!this.src || src.path !== this.src.path) { this.src = src; this.offset = 0; this.last = null; this.clear(); }
     const stick = this.atBottom() || this.offset === 0;
-    const chunk = await invoke<Chunk>("chat_read", { path: src.path, from: this.offset });
-    if (chunk.reset) { this.offset = 0; this.clear(); return; }
+    const chunk = await invoke<Chunk>("chat_read", { path: src.path, from: this.offset, last: this.last });
+    // Rewritten, or the conversation went back to an earlier message: read it again as it stands.
+    if (chunk.reset) { this.offset = 0; this.last = null; this.clear(); return this.read(); }
+    if (chunk.last) this.last = chunk.last;
     if (this.offset === 0 && chunk.partial) this.feed.append(el("div", "chat-note", "Earlier messages are in the terminal history."));
     this.offset = chunk.next;
     for (const it of chunk.items) await this.add(it);
@@ -366,7 +478,8 @@ export class ChatView {
   }
 
   private clear() {
-    this.feed.replaceChildren();
+    // Messages not yet in Claude's transcript stay at the end.
+    this.feed.replaceChildren(...this.pending.filter((p) => !p.done).map((p) => p.el));
     this.tools.clear(); this.toolNames.clear();
     this.group = null;
   }
@@ -388,6 +501,11 @@ export class ChatView {
         const b = el("div", "chat-user");
         b.textContent = it.text;
         void this.linkPaths(b);
+        const edit = el("button", "chat-edit", "Edit");
+        edit.title = "Go back to before this message and edit it (Claude's rewind)";
+        const text = it.text;
+        edit.addEventListener("click", (e) => { e.stopPropagation(); void this.editSent(b, text); });
+        b.append(edit);
         if (it.images) b.append(el("span", "chat-chip", it.images === 1 ? "1 image" : `${it.images} images`));
         this.feed.append(b);
         break;
@@ -607,6 +725,7 @@ export class ChatView {
 
   private drawLive() {
     const menu = this.host.running() ? this.host.menu() : null;
+    if (this.rewinding && !menu && !this.host.rows(45).some((l) => /restore the code and\/or conversation/i.test(l))) void this.afterRewind();
     const panel = this.host.running() && !menu ? this.host.panel() : null;
     const working = this.working();
     const spin = working ? spinnerText(this.host.rows()) : "";
@@ -643,7 +762,8 @@ export class ChatView {
 
   private menuCard(m: ScreenMenu): HTMLElement {
     const box = el("div", "chat-ask");
-    box.append(el("div", "chat-ask-q", m.question || "Claude is waiting for your choice"));
+    const rewind = this.rewinding && m.options.some((o) => /^restore conversation|never mind/i.test(o.label));
+    box.append(el("div", "chat-ask-q", rewind ? "Go back to before this message?" : m.question || "Claude is waiting for your choice"));
     const detail = m.detail.map((l) => l.trim()).filter(Boolean);
     if (detail.length) box.append(el("pre", "chat-ask-detail", detail.join("\n")));
     const btns = el("div", "chat-ask-opts");
@@ -662,9 +782,14 @@ export class ChatView {
       b.addEventListener("click", () => {
         btns.querySelectorAll("button").forEach((x) => (x.disabled = true));
         // Move the menu's cursor there and press Enter, one key at a time so none is merged.
-        menuKeys(m, k).forEach((key, i) => setTimeout(() => this.host.keys(key), i * 80));
+        const choose = (menu: ScreenMenu) => menuKeys(menu, k).forEach((key, i) => setTimeout(() => this.host.keys(key), i * 80));
+        choose(m);
         this.menuSig = "x";
         this.fastUntil = performance.now() + 8000;
+        // A menu that just appeared may not take keys yet: if the same menu is still there, choose again
+        // (from where its cursor is now, so the moves are not doubled).
+        const same = (x: ScreenMenu | null) => !!x && x.question === m.question && x.options.map((o) => o.label).join("|") === m.options.map((o) => o.label).join("|");
+        setTimeout(() => { const now = this.host.running() ? this.host.menu() : null; if (same(now)) choose(now!); }, 1500);
       });
       btns.append(b);
     });

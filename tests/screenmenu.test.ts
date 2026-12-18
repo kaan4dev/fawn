@@ -108,3 +108,26 @@ describe("inputBoxText", () => {
     expect(inputBoxText(["❯ 1. Yes", "  2. No"])).toBeNull();
   });
 });
+
+describe("menus without key help", () => {
+  it("reads Claude's rewind confirmation", () => {
+    const m = screenMenu([
+      "⏺ now-d",
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  Rewind",
+      "  Restore to the point before you sent this message:",
+      "  │ Reply with just the word second",
+      "  The conversation goes back to before this message.",
+      "  ❯ 1. Restore conversation",
+      "    2. Summarize from here",
+      "    3. Summarize up to here",
+      "    4. Never mind",
+      "",
+    ])!;
+    expect(m.options.map((o) => o.label)).toEqual(["Restore conversation", "Summarize from here", "Summarize up to here", "Never mind"]);
+  });
+  it("does not take a numbered list in Claude's reply for a menu", () => {
+    expect(screenMenu(["⏺ Steps:", "  ❯ 1. Build", "    2. Test", "", "──────", "❯ ", "──────"])).toBeNull();
+    expect(screenMenu(["⏺ Steps:", "  1. Build", "  2. Test"])).toBeNull();
+  });
+});

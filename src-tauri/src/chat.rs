@@ -19,8 +19,11 @@ pub struct ChatChunk {
     next: u64,
     /// The first read skipped the start of a long transcript.
     partial: bool,
-    /// The file is shorter than the offset asked for (rewritten): read again from 0.
+    /// The file is shorter than the offset asked for (rewritten), or the conversation went back
+    /// to an earlier message (rewind): read again from 0.
     reset: bool,
+    /// The last line of the conversation read so far, to notice a rewind in the next read.
+    last: Option<String>,
 }
 
 /// Claude Code keeps a folder per working directory, every non-alphanumeric character turned into '-'.
@@ -83,7 +86,41 @@ fn allowed(home: &Path, path: &str) -> Option<PathBuf> {
     (real.starts_with(&root) && real.extension().is_some_and(|x| x == "jsonl") && real.is_file()).then_some(real)
 }
 
+fn uuid_of(v: &Value) -> Option<&str> {
+    if v.get("isSidechain").and_then(Value::as_bool) == Some(true) { return None; }
+    v.get("uuid").and_then(Value::as_str)
+}
+
+/// The lines of the conversation as it stands: from the newest line back along `parentUuid`.
+/// A rewind leaves the old branch in the file; this drops it. A compaction starts a new chain
+/// whose parent is gone; the walk then goes on from the line before it, so history stays.
+fn active_chain(vals: &[Value]) -> std::collections::HashSet<String> {
+    use std::collections::{HashMap, HashSet};
+    let main: Vec<(usize, &str)> = vals.iter().enumerate().filter_map(|(i, v)| Some((i, uuid_of(v)?))).collect();
+    let pos: HashMap<&str, usize> = main.iter().enumerate().map(|(k, (_, u))| (*u, k)).collect();
+    let mut keep = HashSet::new();
+    let Some(&(_, leaf)) = main.last() else { return keep };
+    let mut cur = Some(leaf);
+    while let Some(u) = cur {
+        if !keep.insert(u.to_string()) { break; }
+        let k = pos[u];
+        let v = &vals[main[k].0];
+        let parent = ["parentUuid", "logicalParentUuid"].iter().find_map(|f| v.get(*f).and_then(Value::as_str).filter(|p| pos.contains_key(p)));
+        cur = match parent {
+            Some(p) => Some(p),
+            None if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") && k > 0 => Some(main[k - 1].1),
+            None => None,
+        };
+    }
+    keep
+}
+
+#[cfg(test)]
 fn read_from(p: &Path, from: u64) -> Result<ChatChunk, String> {
+    read_from_after(p, from, None)
+}
+
+fn read_from_after(p: &Path, from: u64, last: Option<String>) -> Result<ChatChunk, String> {
     let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
     let len = f.metadata().map_err(|e| e.to_string())?.len();
     if from > len {
@@ -102,21 +139,43 @@ fn read_from(p: &Path, from: u64) -> Result<ChatChunk, String> {
     }
     // Only whole lines; a line still being written is read next time.
     let whole = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let vals: Vec<Value> = String::from_utf8_lossy(&buf[..whole]).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let next = start + whole as u64;
+    let mut prev = last;
     let mut items = Vec::new();
-    for line in String::from_utf8_lossy(&buf[..whole]).lines() {
-        if let Ok(v) = serde_json::from_str::<Value>(line) {
-            items.extend(simplify(&v));
+    if start == 0 || partial {
+        // A whole read: only the conversation as it stands now.
+        let keep = active_chain(&vals);
+        for v in &vals {
+            match uuid_of(v) {
+                Some(u) => { prev = Some(u.to_string()); if keep.contains(u) { items.extend(simplify(v)); } }
+                // Without any ids (an older format) every line counts.
+                None if keep.is_empty() => items.extend(simplify(v)),
+                None => {}
+            }
+        }
+    } else {
+        for v in &vals {
+            if let Some(u) = uuid_of(v) {
+                // A line that does not follow the one before it: the conversation went back (rewind).
+                let parent = v.get("parentUuid").and_then(Value::as_str);
+                if let (Some(pa), Some(pr)) = (parent, prev.as_deref()) && pa != pr {
+                    return Ok(ChatChunk { reset: true, ..Default::default() });
+                }
+                prev = Some(u.to_string());
+            }
+            items.extend(simplify(v));
         }
     }
-    Ok(ChatChunk { items, next: start + whole as u64, partial, reset: false })
+    Ok(ChatChunk { items, next, partial, reset: false, last: prev })
 }
 
 #[tauri::command]
-pub async fn chat_read(path: String, from: u64) -> Result<ChatChunk, String> {
+pub async fn chat_read(path: String, from: u64, last: Option<String>) -> Result<ChatChunk, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = dirs::home_dir().ok_or("No home folder.")?;
         let p = allowed(&home, &path).ok_or("Not a Claude transcript.")?;
-        read_from(&p, from)
+        read_from_after(&p, from, last)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -253,6 +312,15 @@ pub fn simplify(v: &Value) -> Vec<Value> {
                 }
             }
         }
+        // A message sent while Claude worked, which Claude took in during its turn.
+        Some("attachment") => {
+            let a = v.get("attachment");
+            let queued = a.and_then(|a| a.get("type")).and_then(Value::as_str) == Some("queued_command")
+                && a.and_then(|a| a.get("origin")).and_then(|o| o.get("kind")).and_then(Value::as_str).is_none_or(|k| k == "human");
+            if let Some(t) = a.and_then(|a| a.get("prompt")).and_then(Value::as_str).filter(|_| queued) {
+                out.push(json!({ "k": "user", "text": cut(t, 20000), "images": 0, "ts": ts, "mid": true }));
+            }
+        }
         // A message typed while Claude was busy: it waits in Claude's queue until the turn ends.
         Some("queue-operation") if v.get("operation").and_then(Value::as_str) == Some("enqueue") => {
             if let Some(t) = v.get("content").and_then(Value::as_str) { out.push(json!({ "k": "queued", "text": cut(t, 2000) })); }
@@ -304,11 +372,57 @@ mod tests {
     }
 
     #[test]
+    fn messages_taken_in_during_a_turn() {
+        let a = json!({ "type": "attachment", "uuid": "u", "attachment": { "type": "queued_command", "prompt": "also check the logs", "origin": { "kind": "human" } } });
+        let it = &simplify(&a)[0];
+        assert_eq!(it["k"], "user");
+        assert_eq!(it["text"], "also check the logs");
+        let other = json!({ "type": "attachment", "attachment": { "type": "hook_success" } });
+        assert!(simplify(&other).is_empty());
+    }
+
+    #[test]
     fn queued_messages() {
         let q = json!({ "type": "queue-operation", "operation": "enqueue", "content": "next task" });
         assert_eq!(simplify(&q)[0]["k"], "queued");
         let r = json!({ "type": "queue-operation", "operation": "remove", "content": "next task" });
         assert!(simplify(&r).is_empty());
+    }
+
+    fn line(u: &str, p: Option<&str>, text: &str) -> String {
+        json!({ "type": "user", "uuid": u, "parentUuid": p, "message": { "content": text } }).to_string() + "\n"
+    }
+
+    #[test]
+    fn follows_the_conversation_after_a_rewind() {
+        let dir = std::env::temp_dir().join(format!("fawn-chain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        // a → b → c, then a rewind to before c: d follows b.
+        let first = line("a", None, "one") + &line("b", Some("a"), "two") + &line("c", Some("b"), "three");
+        std::fs::write(&p, &first).unwrap();
+        let c1 = read_from(&p, 0).unwrap();
+        assert_eq!(c1.items.len(), 3);
+        assert_eq!(c1.last.as_deref(), Some("c"));
+        std::fs::write(&p, first.clone() + &line("d", Some("b"), "three, edited")).unwrap();
+        let c2 = read_from_after(&p, c1.next, c1.last.clone()).unwrap();
+        assert!(c2.reset, "a line that does not follow the last one means a rewind");
+        let all = read_from(&p, 0).unwrap();
+        let texts: Vec<&str> = all.items.iter().filter_map(|i| i["text"].as_str()).collect();
+        assert_eq!(texts, ["one", "two", "three, edited"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keeps_history_before_a_compaction() {
+        let dir = std::env::temp_dir().join(format!("fawn-compact-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let compact = json!({ "type": "system", "subtype": "compact_boundary", "uuid": "x", "parentUuid": null, "logicalParentUuid": "gone" }).to_string() + "\n";
+        std::fs::write(&p, line("a", None, "before") + &compact + &line("b", Some("x"), "after")).unwrap();
+        let texts: Vec<String> = read_from(&p, 0).unwrap().items.iter().filter_map(|i| i["text"].as_str().map(String::from)).collect();
+        assert_eq!(texts, ["before", "after"]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

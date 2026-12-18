@@ -30,6 +30,8 @@ export async function run(tabs: Tabs) {
   let tab: Tab | null = null;
   if (dir.includes("cmds")) return commands(tabs, dir, note, rows, log);
   if (dir.includes("ask")) return askProbe(tabs, dir, note, rows, log);
+  if (dir.includes("rewind")) return rewindProbe(tabs, dir, note, rows, log);
+  if (dir.includes("edit")) return editSuite(tabs, dir, note, rows, log);
   try {
     // Permission prompts on, so the test sees a numbered menu as well.
     localStorage.setItem("fawn.yolo.claude", "off");
@@ -290,5 +292,125 @@ async function askProbe(tabs: Tabs, dir: string, note: (w: string, e?: Record<st
   } catch (e) { note("error", { error: String(e) }); }
   await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
   if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x1b" }); await sleep(300); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
+  void invoke("quit_app");
+}
+
+/** How Claude lets you edit: a queued message (↑) and an earlier message (Esc Esc, rewind). Probe only: logs screens. */
+async function rewindProbe(tabs: Tabs, dir: string, note: (w: string, e?: Record<string, unknown>) => void, _rows: (t: Tab, n?: number) => string[], log: Record<string, unknown>[]) {
+  let t: Tab | null = null;
+  const screen = (tab: Tab) => { const b = tab.term.buffer.active, raw: string[] = []; for (let y = b.baseY; y < b.baseY + tab.term.rows; y++) raw.push(b.getLine(y)?.translateToString(true) ?? ""); while (raw.length && !raw[raw.length - 1].trim()) raw.pop(); return raw.slice(-34); };
+  const key = (tab: Tab, d: string) => invoke("pty_write", { id: tab.ptyId, data: d });
+  try {
+    const ws = tabs.addWorkspace("selftest", dir);
+    t = await tabs.open(dir, "claude", true, ws, "new");
+    const tab = t;
+    await until(() => tab.kind === "claude", 30000);
+    await sleep(4000);
+    await key(tab, "\x1b[B"); await sleep(300); await key(tab, "\r"); // trust: Yes
+    await sleep(4000);
+    const say = async (text: string) => { await key(tab, "\x1b[200~" + text + "\x1b[201~"); await sleep(150); await key(tab, "\r"); };
+    await say("Reply with just the word first"); await sleep(6000);
+    await say("Reply with just the word second"); await sleep(6000);
+    // A: queue a message while Claude works, then press Up.
+    await say("Use the Bash tool to run: sleep 12. Then reply with just: slept");
+    await sleep(3000);
+    await say("Reply with just the word queued-one");
+    await sleep(1200);
+    note("A queued, screen", { screen: screen(tab) });
+    await key(tab, "\x1b[A"); await sleep(1200);
+    note("A after Up", { screen: screen(tab) });
+    await key(tab, "\x15"); await sleep(300); // clear the line (Ctrl-U)
+    note("A after Ctrl-U", { screen: screen(tab) });
+    await sleep(15000);
+    note("A after the work", { screen: screen(tab) });
+    // B: rewind.
+    await key(tab, "\x1b"); await sleep(250); await key(tab, "\x1b"); await sleep(1500);
+    note("B Esc Esc", { screen: screen(tab) });
+    await key(tab, "\x1b[A"); await sleep(400);
+    note("B up once", { screen: screen(tab) });
+    await key(tab, "\r"); await sleep(1500);
+    note("B after Enter", { screen: screen(tab) });
+    await key(tab, "\r"); await sleep(2000);
+    note("B after second Enter", { screen: screen(tab) });
+  } catch (e) { note("error", { error: String(e) }); }
+  await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
+  if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
+  void invoke("quit_app");
+}
+
+/** Editing in the chat: a queued message (Edit, Remove) and one Claude already answered (rewind). */
+async function editSuite(tabs: Tabs, dir: string, note: (w: string, e?: Record<string, unknown>) => void, rows: (t: Tab, n?: number) => string[], log: Record<string, unknown>[]) {
+  let t: Tab | null = null;
+  try {
+    const ws = tabs.addWorkspace("selftest", dir);
+    t = await tabs.open(dir, "claude", true, ws, "new");
+    const tab = t;
+    await tabs.setView(tab, "chat");
+    const el = (await until(() => tab.chat?.el, 5000))!;
+    const input = el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+    const type = (text: string) => { input.value = text; input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); };
+    const users = () => [...el.querySelectorAll(".chat-feed .chat-user:not(.pending):not(.rewound)")].map((u) => (u.firstChild?.textContent ?? "").trim());
+    const replies = () => [...el.querySelectorAll(".chat-feed .chat-md:not(.rewound)")].map((u) => (u.textContent ?? "").trim().toLowerCase());
+    const quiet = () => until(() => tab.kind === "claude" && performance.now() - tab.lastOutput > 1500 && !el.querySelector(".chat-ask") && !el.querySelector(".chat-user.pending"), 40000);
+    await until(() => tab.kind === "claude", 30000);
+    const trust = await until(() => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => /trust/i.test(b.textContent ?? "")), 20000);
+    trust?.click();
+    note("0 trust", { clicked: !!trust, gone: !!(await until(() => !el.querySelector(".chat-ask"), 8000)) });
+    await quiet();
+    type("Reply with just the word first"); await until(() => replies().includes("first"), 30000); await quiet();
+    type("Reply with just the word second"); await until(() => replies().includes("second"), 30000); await quiet();
+
+    // 1. Queue two messages while Claude works, edit the first.
+    type("Use the Bash tool to run: sleep 15. Then reply with just: slept");
+    await sleep(3500);
+    type("Reply with just the word queued-a");
+    await sleep(600);
+    type("Reply with just the word queued-b");
+    const editA = await until(() => { const w = [...el.querySelectorAll(".chat-user-wrap")].find((x) => x.textContent?.includes("queued-a") && /Waiting/.test(x.textContent)); return w?.querySelector<HTMLButtonElement>(".chat-pending-note button"); }, 8000);
+    note("1 queued shows Edit", { ok: !!editA, notes: [...el.querySelectorAll(".chat-pending-note")].map((n) => n.textContent) });
+    editA?.click();
+    const back = await until(() => input.value.includes("queued-a"), 5000);
+    note("1 Edit brings it back to the box", { ok: !!back, box: input.value });
+    if (back) type("Reply with just the word edited-a");
+    await until(() => replies().some((r) => r.includes("edited-a")) && replies().some((r) => r.includes("queued-b")), 60000);
+    await quiet();
+    note("1 result", { users: users().slice(-4), originalSent: users().some((u) => u.endsWith("queued-a")), editedSent: users().some((u) => u.endsWith("edited-a")), otherKept: users().some((u) => u.endsWith("queued-b")) });
+
+    // 2. Remove a queued message.
+    type("Use the Bash tool to run: sleep 12. Then reply with just: slept2");
+    await sleep(3500);
+    type("Reply with just the word removed-c");
+    const rm = await until(() => { const w = [...el.querySelectorAll(".chat-user-wrap")].find((x) => x.textContent?.includes("removed-c") && /Waiting/.test(x.textContent)); return [...(w?.querySelectorAll<HTMLButtonElement>(".chat-pending-note button") ?? [])].find((b) => b.textContent === "Remove"); }, 8000);
+    rm?.click();
+    await until(() => replies().some((r) => r.includes("slept2")), 40000);
+    await sleep(4000); await quiet();
+    note("2 removed message never sent", { ok: !!rm && !users().some((u) => u.includes("removed-c")), users: users().slice(-3) });
+
+    // 2b. Send now: hands a waiting message to Claude before its turn ends.
+    type("Use the Bash tool to run: sleep 10. Then reply with just: slept3");
+    await sleep(3500);
+    type("Reply with just the word now-d");
+    const nowBtn = await until(() => { const w = [...el.querySelectorAll(".chat-user-wrap")].find((x) => x.textContent?.includes("now-d") && /Waiting/.test(x.textContent)); return [...(w?.querySelectorAll<HTMLButtonElement>(".chat-pending-note button") ?? [])].find((b) => b.textContent === "Send now"); }, 8000);
+    nowBtn?.click();
+    const queuedNote = await until(() => [...el.querySelectorAll(".chat-pending-note")].some((n) => /Queued/.test(n.textContent ?? "")) || users().some((u) => u.includes("now-d")), 6000);
+    await until(() => replies().some((r) => r.includes("now-d")), 40000);
+    await quiet();
+    note("2b send now", { clicked: !!nowBtn, handedToClaude: !!queuedNote, delivered: users().some((u) => u.includes("now-d")) });
+
+    // 3. Edit a message Claude already answered (rewind).
+    const target = [...el.querySelectorAll<HTMLElement>(".chat-feed .chat-user")].find((u) => u.firstChild?.textContent?.trim() === "Reply with just the word second");
+    target?.querySelector<HTMLButtonElement>(".chat-edit")?.click();
+    const restore = await until(() => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => /^restore conversation$/i.test(b.textContent ?? "")), 15000);
+    note("3 rewind menu", { shown: !!restore, question: el.querySelector(".chat-ask-q")?.textContent, options: [...el.querySelectorAll(".chat-ask-opts button")].map((b) => b.textContent), state: el.querySelector(".chat-state")?.textContent, screen: restore ? undefined : rows(tab, 26) });
+    restore?.click();
+    const back3 = await until(() => input.value === "Reply with just the word second", 10000);
+    note("3 message back in the box", { ok: !!back3, box: input.value, screen: back3 ? undefined : rows(tab, 20) });
+    if (back3) type("Reply with just the word second-edited");
+    await until(() => replies().some((r) => r.includes("second-edited")), 40000);
+    await sleep(2500);
+    note("3 conversation after the edit", { users: users(), replies: replies() });
+  } catch (e) { note("error", { error: String(e) }); }
+  await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
+  if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
   void invoke("quit_app");
 }

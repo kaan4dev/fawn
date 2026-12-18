@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.6
+
+- Edit or take back a message while Claude works. A message you send while Claude is busy now waits in Fawn ("Waiting for Claude to finish") with Edit, Remove and Send now, and goes out by itself when Claude is free. Claude reads such messages only when its turn ends anyway; Send now hands it over at once, and Claude takes it in during its turn (it then shows in the chat as well).
+- Edit a message Claude already answered: point at it and click Edit. Fawn opens Claude's rewind at that message and asks "Go back to before this message?" with Claude's own choices (restore the conversation, summarize, never mind; restoring code is never chosen for you). The message comes back to the box to edit and send. The chat then shows the conversation as it stands, without the replies that were undone.
+- The chat follows the conversation Claude is in: after a rewind the old branch is left out, and messages from before a compaction stay.
+- A menu button pressed the moment the menu appears is no longer lost: if the same menu is still there a moment later, Fawn chooses again.
+- Numbered menus without key help (like the rewind confirmation) show as buttons.
+
 ## 0.17.5
 
 (0.17.4 did not build and was not published; its changes are here.)

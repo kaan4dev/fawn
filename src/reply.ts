@@ -131,7 +131,8 @@ const RULE = (s: string | undefined) => !!s && /[─━▔▁═]{6,}/.test(s) &
  */
 export function screenMenu(lines: string[]): ScreenMenu | null {
   const raw = lines.slice(-40).map((l) => l.replace(/^[│┃|]/, " ").replace(/\s*[│┃|]\s*$/, "").replace(/\s+$/, ""));
-  if (!raw.some((l) => MENU_HINT.test(l))) return null;
+  // Without key help, only a numbered list (1, 2, 3…) with the cursor on one, at the bottom.
+  const hinted = raw.some((l) => MENU_HINT.test(l));
   // The cursor row: the last marked row that is not Claude's message box (that one sits between two rules).
   let at = -1;
   for (let i = raw.length - 1; i >= 0; i--) {
@@ -166,6 +167,10 @@ export function screenMenu(lines: string[]): ScreenMenu | null {
   }
   if (options.length < 2) return null;
   const numbered = options.every((o) => /^\d+[.)]\s/.test(o.label));
+  if (!hinted) {
+    const inOrder = numbered && options.every((o, i) => o.label.startsWith(`${i + 1}.`) || o.label.startsWith(`${i + 1})`));
+    if (!inOrder || raw.slice(bottom + 1).some((l) => l.trim())) return null;
+  }
   if (numbered) for (const o of options) o.label = o.label.replace(/^\d+[.)]\s+/, "");
   // The question: nearest line above ending in "?"; the detail: what sits above it, up to a rule.
   let q = -1;

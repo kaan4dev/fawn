@@ -608,7 +608,7 @@ export class Tabs {
         cwd: () => t.cwd,
         lastOutput: () => t.lastOutput,
         menu: () => screenMenu(this.screenRows(t, 40)),
-        rows: () => this.screenRows(t, 14),
+        rows: (n = 14) => this.screenRows(t, n),
         panel: () => screenPanel(this.screenRows(t, 45)),
         send: (text) => this.sendPrompt(t, text),
         keys: (data) => { this.answered(t); void invoke("pty_write", { id: t.ptyId, data }); },
