@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.20.0
+
+A quieter sidebar and a chat that does more.
+- Your plan usage at the foot of the sidebar: how much of this week (or the next 5 hours) is used and when it resets. It comes from Claude's own status line, so it costs no tokens. If you have your own status line, it is left alone and the bar does not show.
+- Context ring next to the Send button: how full the conversation is. From 80% it suggests Compact; click twice to run /compact.
+- Send becomes Stop (■) while Claude works and the box is empty.
+- ⌘F finds in the conversation: matches are lit, Enter and Shift-Enter move between them.
+- Select text in a reply and click Quote: it goes above your next message as a quote.
+- Drop a file on the chat and it goes in as @path (relative inside the project); pictures go in as pictures.
+- Long pastes become a small "Pasted text · 240 lines" chip you can open or remove, instead of filling the box.
+- ⌘↑ and ⌘↓ jump between your messages.
+- Export Chat as Markdown or PDF (⌘K). PDF uses the macOS print panel, in light print colours.
+- The project's quick commands (/park…) are small buttons in the message box; right-click one for more. ⌥⌘1–9 and ⌘K still send them.
+- The model moved to the foot of the sidebar, above the usage bar; click to switch. The Plan button is gone (Shift-Tab or ask Claude).
+- Projects have small marks of their own: KOÇ, DATAHUB and FORD get one by default. Right-click a project, Icon, to pick another, use the first letter, or choose an image.
+- The window buttons sit inside the sidebar; the row of small tool buttons is gone (New Terminal and the queue are in ⌘K).
+- Reminders and Notes connections removed.
+- Smoother: no blur behind the panels, and the chat checks less often while nothing happens.
+- Phone: projects show their marks too.
+- Codex in the chat view (lightly: messages and replies).
+
 ## 0.19.0
 
 - Each project has its own light: the glow behind the window takes the project's colour and shifts softly when you switch. Right-click a project, Light Colour (or ⌘K, Project Light) to choose it; by default it comes from the name.

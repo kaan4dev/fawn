@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask, message } from "@tauri-apps/plugin-dialog";
+import { PROJECT_ICONS, defaultIcon, iconSvg } from "./projecticons";
 import { Menu } from "@tauri-apps/api/menu";
 import { gist } from "./reply";
 import { openExternal, safeHtml } from "./util";
@@ -64,7 +65,6 @@ const preview = {
   dirtyPaths: () => previewMod?.dirtyPaths() ?? [],
   show: (...a: Parameters<Preview["show"]>) => void loadPreview().then((p) => p.show(...a)),
   showUrl: (url: string) => void loadPreview().then((p) => p.showUrl(url)),
-  showNotes: (root: string, name: string) => void loadPreview().then((p) => p.showNotes(root, name)),
   showScratch: (root: string, onSaved: (path: string) => void) => void loadPreview().then((p) => p.showScratch(root, onSaved)),
 };
 
@@ -125,6 +125,51 @@ function projectHue(w: Workspace | string): number {
   return LIGHTS[h % LIGHTS.length][1];
 }
 const LIGHTS: [string, number][] = [["Teal", 170], ["Green", 140], ["Blue", 212], ["Indigo", 238], ["Violet", 265], ["Rose", 335], ["Red", 4], ["Amber", 34]];
+/** A project's mark in its tile: a built-in drawing, an image of yours, or its first letter. */
+const markImages = new Map<string, string>();
+function drawMark(av: HTMLElement, w: Workspace) {
+  const letter = (w.name.trim()[0] ?? "?").toLocaleUpperCase("tr");
+  const choice = w.icon ?? (defaultIcon(w.name) ? "builtin:" + defaultIcon(w.name) : "letter");
+  av.classList.remove("img");
+  if (choice.startsWith("builtin:") && Object.prototype.hasOwnProperty.call(PROJECT_ICONS, choice.slice(8))) { av.innerHTML = iconSvg(choice.slice(8), 14); return; }
+  if (choice.startsWith("file:")) {
+    const path = choice.slice(5);
+    const show = (url: string) => { const img = document.createElement("img"); img.src = url; img.alt = ""; av.replaceChildren(img); av.classList.add("img"); };
+    const hit = markImages.get(path);
+    if (hit) return show(hit);
+    av.textContent = letter;
+    void invoke<ArrayBuffer>("read_bytes", { path }).then((buf) => {
+      const ext = path.split(".").pop()!.toLowerCase();
+      const url = URL.createObjectURL(new Blob([buf], { type: ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : `image/${ext}` }));
+      markImages.set(path, url);
+      show(url);
+    }).catch(() => {});
+    return;
+  }
+  av.textContent = letter;
+}
+function setIcon(w: Workspace, icon: string | null) {
+  w.icon = icon;
+  lastProjSig = "";
+  tabs.save();
+  render();
+}
+function iconItems(w: Workspace) {
+  return [
+    { text: "From the Name", checked: w.icon === null, action: () => setIcon(w, null) },
+    { text: "First Letter", checked: w.icon === "letter", action: () => setIcon(w, "letter") },
+    null,
+    ...Object.entries(PROJECT_ICONS).map(([id, ic]) => ({ text: ic.name, checked: w.icon === "builtin:" + id, action: () => setIcon(w, "builtin:" + id) })),
+    null,
+    { text: "Choose an Image…", action: async () => {
+      const picked = await pickFolder({ multiple: false, directory: false, title: "An image for this project", filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "svg", "webp"] }] });
+      if (typeof picked !== "string") return;
+      // A copy is kept with Fawn, so the mark stays if the original moves.
+      const kept = await invoke<string>("keep_attachment", { path: picked }).catch(() => picked);
+      setIcon(w, "file:" + kept);
+    } },
+  ];
+}
 function lightItems(w: Workspace) {
   return [
     { text: "From the Name", checked: w.hue === null, action: () => setLight(w, null) },
@@ -146,7 +191,7 @@ function applyLight() {
 }
 
 function renderProjects() {
-  const sig = tabs.workspaces.map((w) => [w.id, w.name, w.hue, w === tabs.activeWs, tabs.wsStatus(w), tabs.wsStatusTab(w)?.asking ?? ""].join(":")).join("|");
+  const sig = tabs.workspaces.map((w) => [w.id, w.name, w.hue, w.icon, w === tabs.activeWs, tabs.wsStatus(w), tabs.wsStatusTab(w)?.asking ?? ""].join(":")).join("|");
   if (sig === lastProjSig) return;
   lastProjSig = sig;
   $("tabstrip").replaceChildren(...tabs.workspaces.map((w, i) => projectTab(w, i)));
@@ -162,7 +207,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
   el.title = (now ? now + "\n\n" : "") + pretty(w.root) + (i < 9 ? `\n⌘${i + 1}` : "") + "\nDouble-click to rename, right-click for more";
   el.innerHTML = `<span class="pav"></span><span class="tname"></span>${signal(current ? "" : tabs.wsStatus(w))}<button class="x" title="Close project">${icon("close", 12)}</button>`;
   const av = el.querySelector<HTMLElement>(".pav")!;
-  av.textContent = (w.name.trim()[0] ?? "?").toLocaleUpperCase("tr");
+  drawMark(av, w);
   av.style.setProperty("--hue", String(projectHue(w)));
   const name = el.querySelector<HTMLElement>(".tname")!;
   name.textContent = w.name;
@@ -182,12 +227,12 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       null,
       ...(w.commands.length ? [{ text: "Run", items: w.commands.map((c) => ({ text: c, action: () => tabs.run(c, w) })) }] : []),
       { text: "Save Command…", action: () => { tabs.switchWs(w); saveCommandPrompt(); } },
-      { text: "Notes", action: () => { tabs.switchWs(w); openNotes(); } },
       { text: "Overview", action: () => { tabs.switchWs(w); panels.overview(w); } },
       { text: "Review Changes", action: () => { tabs.switchWs(w); panels.review(w); } },
       null,
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameWs(w, v)) },
       { text: "Light Colour", items: lightItems(w) },
+      { text: "Icon", items: iconItems(w) },
       { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: w.root }) },
       null,
       { text: "Close Project", action: () => closeProject(w) },
@@ -391,7 +436,6 @@ async function showPreview(path: string | null) {
   else if (path === "prompts:") void panels.editPrompts();
   else if (path.startsWith("queue:")) panels.queue(tabs.tabs.find((t) => `queue:${t.key}` === path) ?? tabs.active);
   else if (path === "new-project:") panels.newProject();
-  else if (path === "todos:") panels.todos();
   else if (path === "procs:") panels.procs();
   else if (path.startsWith("data:")) panels.data(wsByRoot(path.slice(5)));
   else if (path.startsWith("replace:")) panels.replaceInFiles(wsByRoot(path.slice(8)));
@@ -401,14 +445,13 @@ async function showPreview(path: string | null) {
     tabs.activeWs.open = tabs.activeWs.open.filter((k) => k !== "scratch:");
     previewOpen(saved);
   })
-  else if (path.startsWith("notes:")) preview.showNotes(path.slice(6), tabs.workspaces.find((w) => w.root === path.slice(6))?.name ?? "project");
   else preview.show(path, tree.git.has(path));
   requestAnimationFrame(() => tabs.active?.fit.fit());
 }
 /** Open something in the preview panel and remember it for this terminal. */
 function previewOpen(target: string, line = 0) {
   if (tabs.active) tabs.active.previewPath = target;
-  if (line && !/^(https?:|notes:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|todos:|procs:|replace:|history:)/.test(target)) {
+  if (line && !/^(https?:|scratch:|overview:|git:|prompts:|queue:|new-project:|data:|procs:|replace:|history:)/.test(target)) {
     app.classList.remove("no-preview");
     rememberOpen(target);
     tree.select(target);
@@ -455,16 +498,13 @@ function sendSelection() {
 const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(u);
 tabs.onLink = (url, external) => (isLocal(url) && !external ? previewOpen(url) : openUrl(url));
 tabs.onFileLink = (path, line) => previewOpen(path, line);
-const openNotes = () => previewOpen("notes:" + tabs.activeWs.root);
 const scratchFile = () => previewOpen("scratch:");
 
 // ---------- preview tabs: everything opened in the preview stays one click away ----------
 const pvTabs = document.getElementById("pv-tabs")!;
 function pvLabel(k: string): string {
   if (k === "scratch:") return "Untitled";
-  if (k.startsWith("notes:")) return "Notes";
   if (k.startsWith("queue:")) return "Task queue";
-  if (k === "todos:") return "To-dos";
   if (k === "procs:") return "Processes";
   if (k.startsWith("overview:")) return "Overview";
   if (k.startsWith("git:")) return "Changes";
@@ -658,12 +698,45 @@ viewSeg.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("button[data-view]");
   if (b && tabs.active) void tabs.setView(tabs.active, b.dataset.view as "chat" | "terminal", true);
 });
+// The model of the chat in front, at the foot of the sidebar; click to switch.
+function renderModel() {
+  const name = tabs.active?.chat?.modelName ?? "";
+  const b = $("side-model");
+  b.classList.toggle("hidden", !name);
+  b.querySelector(".m-name")!.textContent = name;
+}
+window.addEventListener("fawn:chat-model", renderModel);
+$("side-model").onclick = (e) => { e.stopPropagation(); tabs.active?.chat?.modelMenu($("side-model")); };
 function renderViewSeg() {
   const t = tabs.active;
-  const claude = !!t && (t.launched === "claude" || t.kind === "claude");
-  viewSeg.classList.toggle("hidden", !claude);
+  const agentTab = !!t && (t.launched === "claude" || t.kind === "claude" || t.launched === "codex" || t.kind === "codex");
+  viewSeg.classList.toggle("hidden", !agentTab);
   for (const b of viewSeg.querySelectorAll<HTMLElement>("button")) b.classList.toggle("on", b.dataset.view === (t?.view ?? "terminal"));
+  renderModel();
 }
+
+// Claude's plan usage at the foot of the sidebar (saved by Claude's own status line, see usage.rs).
+interface Window5 { used_percentage: number; resets_at?: number }
+async function refreshUsage() {
+  const u = await invoke<{ five_hour: Window5 | null; seven_day: Window5 | null; at: number } | null>("claude_usage").catch(() => null);
+  const box = $("usage");
+  const w = u?.seven_day ?? u?.five_hour;
+  if (!u || !w) { box.classList.add("hidden"); return; }
+  const pct = Math.max(0, Math.min(100, Math.round(w.used_percentage)));
+  box.classList.remove("hidden");
+  box.querySelector(".u-label")!.textContent = u.seven_day ? "This week" : "Next 5 hours";
+  box.querySelector(".u-pct")!.textContent = `${pct}%`;
+  (box.querySelector(".u-bar i") as HTMLElement).style.width = `${pct}%`;
+  box.classList.toggle("high", pct >= 80);
+  const when = (t?: number) => t ? new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  box.querySelector(".u-reset")!.textContent = w.resets_at ? `Resets ${when(w.resets_at)}` : "";
+  const five = u.five_hour ? `\nNext 5 hours: ${Math.round(u.five_hour.used_percentage)}%${u.five_hour.resets_at ? `, resets ${when(u.five_hour.resets_at)}` : ""}` : "";
+  const age = Math.round((Date.now() / 1000 - u.at) / 60);
+  box.title = `Claude plan usage, as Claude last reported it${age > 1 ? ` (${age} min ago)` : ""}.${five}`;
+}
+void refreshUsage();
+setInterval(() => { if (!document.hidden) void refreshUsage(); }, 60000);
+addEventListener("focus", () => void refreshUsage());
 
 // The window's edge: amber while an agent waits for you, a short green when one finishes.
 let doneFlash = 0;
@@ -677,6 +750,8 @@ function flashDone() {
   document.body.classList.add("edge-done");
   clearTimeout(doneFlash);
   doneFlash = window.setTimeout(() => document.body.classList.remove("edge-done"), 2600);
+  // A turn just ended, so Claude has new usage numbers.
+  window.setTimeout(() => void refreshUsage(), 1500);
 }
 // Another project: its light, and a short fade of the middle.
 tabs.onWsSwitch = () => {
@@ -697,7 +772,6 @@ tabs.onChange = () => {
   renderViewSeg();
   renderPvTabs();
   panels.refresh();
-  renderCommands();
   const ws = tabs.activeWs;
   if (ws && ws.root !== treeRoot) {
     treeRoot = ws.root;
@@ -745,41 +819,17 @@ async function refreshGit() {
 }
 setInterval(refreshGit, 3000);
 
-// ---------- saved commands ----------
-let lastCmdSig = "";
-function renderCommands() {
-  const ws = tabs.activeWs;
-  if (!ws) return;
-  const sig = ws.id + "|" + ws.commands.join("\n");
-  if (sig === lastCmdSig) return;
-  lastCmdSig = sig;
-  const box = $("commands");
-  box.replaceChildren(...ws.commands.map((cmd, i) => {
-    const b = document.createElement("button");
-    b.className = "cmd";
-    b.title = `Send “${cmd}” to the current terminal and press Enter${i < 9 ? ` (⌥⌘${i + 1})` : ""}\n⌥-click runs it in a new terminal. Right-click for more.`;
-    b.innerHTML = `${icon("play", 10)}<span></span>`;
-    b.querySelector("span")!.textContent = cmd;
-    b.onmousedown = (e) => e.preventDefault(); // keep focus in the terminal
-    b.onclick = (e) => (e.altKey ? tabs.run(cmd) : tabs.send(cmd));
-    b.oncontextmenu = (e) => {
-      e.preventDefault();
-      popup([
-        { text: "Send to Current Terminal", action: () => tabs.send(cmd) },
-        { text: "Run in New Terminal", action: () => tabs.run(cmd) },
-        null,
-        { text: "Remove Command", action: () => tabs.removeCommand(cmd) },
-      ]);
-    };
-    return b;
-  }));
-  const add = document.createElement("button");
-  add.className = "cmd add";
-  add.title = "Save a quick command for this project, like /park for Claude";
-  add.innerHTML = `${icon("plus", 10)}<span>${ws.commands.length ? "" : "Save a command"}</span>`;
-  add.onclick = saveCommandPrompt;
-  box.appendChild(add);
-}
+// ---------- saved commands (shown in the chat's message box) ----------
+window.addEventListener("fawn:save-command", () => saveCommandPrompt());
+window.addEventListener("fawn:command-menu", (e) => {
+  const cmd = (e as CustomEvent<string>).detail;
+  popup([
+    { text: "Send to Current Terminal", action: () => tabs.send(cmd) },
+    { text: "Run in New Terminal", action: () => tabs.run(cmd) },
+    null,
+    { text: "Remove Command", action: () => tabs.removeCommand(cmd) },
+  ]);
+});
 function saveCommandPrompt() {
   const ws = tabs.activeWs;
   palette.openPrompt({
@@ -808,16 +858,12 @@ for (const kind of ["claude", "codex"] as const) {
   };
   b.oncontextmenu = (e) => { e.preventDefault(); agentMenu(kind, tabs.activeWs); };
 }
-$("btn-term").onclick = () => tabs.open();
-$("btn-notes").onclick = openNotes;
 $("btn-newfile").onclick = scratchFile;
 // Files folds away; remembered.
 const filesFolded = () => localStorage.getItem("fawn.filesFolded") === "1";
 const applyFilesFold = () => document.getElementById("sidebar")!.classList.toggle("files-folded", filesFolded());
 applyFilesFold();
 $("files-toggle").onclick = () => { localStorage.setItem("fawn.filesFolded", filesFolded() ? "0" : "1"); applyFilesFold(); };
-$("btn-queue").onclick = () => panels.queue();
-$("btn-todos").onclick = () => panels.todos();
 $("git-row").onclick = () => panels.review();
 $("proj-name").onclick = () => panels.overview();
 $("proj-path").onclick = () => invoke("reveal_in_finder", { path: tabs.activeWs.root });
@@ -927,7 +973,15 @@ addEventListener("keydown", (e) => {
 
 // Finder → terminal drop types the quoted paths, like Terminal.app.
 // Dropped on a task or to-do field, the files go into that field instead.
+// A chat under the pointer lights up while files are dragged over it.
+let dropChat: Element | null = null;
+const markDrop = (c: Element | null) => { if (c !== dropChat) { dropChat?.classList.remove("drop-on"); c?.classList.add("drop-on"); dropChat = c; } };
 getCurrentWebview().onDragDropEvent((e) => {
+  if (e.payload.type === "enter" || e.payload.type === "over") {
+    const { x, y } = e.payload.position;
+    return markDrop(document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)?.closest(".chat") ?? null);
+  }
+  markDrop(null);
   if (e.payload.type !== "drop" || !e.payload.paths.length) return;
   const { x, y } = e.payload.position;
   const at = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
@@ -1049,10 +1103,9 @@ addEventListener("keydown", (e) => {
     case "f": return e.shiftKey ? panels.searchEverywhere() : openSearch();
     case "g": return panels.review();
     case "l": return panels.queue();
-    case "e": if (e.shiftKey) return panels.todos(); break;
     case "h": if (e.shiftKey) return panels.replaceInFiles(); break;
     case "c": return tabs.copy(tabs.active, true);
-    case "n": return e.shiftKey ? openNotes() : scratchFile();
+    case "n": return e.shiftKey ? undefined : scratchFile();
     case "m": return toggleWide();
     case "t": return void (e.shiftKey ? tabs.reopen() : tabs.open());
     case "w":
@@ -1240,10 +1293,13 @@ function terminalCommands(t: Tab | null, ws: Workspace): Cmd[] {
   const kind = tabs.effectiveKind(t);
   const agentName = kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : "";
   const plain = () => { const b = t.term.buffer.active; const out: string[] = []; for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? ""); return out.join("\n").replace(/\n+$/, "\n"); };
-  const claudeTab = t.launched === "claude" || t.kind === "claude";
+  const agentTab = t.launched === "claude" || t.kind === "claude" || t.launched === "codex" || t.kind === "codex";
+  const who = t.launched === "codex" || t.kind === "codex" ? "Codex" : "Claude";
   return [
-    { label: "Show Claude as Chat", also: "sohbet chat view görünüm konuşma", when: () => claudeTab && t.view !== "chat", run: () => void tabs.setView(t, "chat", true) },
-    { label: "Show Claude's Terminal", also: "terminal view görünüm tui", when: () => claudeTab && t.view === "chat", run: () => void tabs.setView(t, "terminal", true) },
+    { label: `Show ${who} as Chat`, also: "sohbet chat view görünüm konuşma", when: () => agentTab && t.view !== "chat", run: () => void tabs.setView(t, "chat", true) },
+    { label: `Show ${who}'s Terminal`, also: "terminal view görünüm tui", when: () => agentTab && t.view === "chat", run: () => void tabs.setView(t, "terminal", true) },
+    { label: "Export Chat as Markdown…", also: "dışa aktar kaydet save md export sohbet", when: () => agentTab && !!t.chat, run: () => void t.chat?.exportMarkdown().then((m) => m && toast(m)).catch((e) => toast(`Could not export: ${e}. Pick a folder you can write to.`, "error")) },
+    { label: "Export Chat as PDF…", also: "dışa aktar yazdır print pdf export sohbet", when: () => agentTab && !!t.chat, run: () => void t.chat?.exportPdf().catch((e) => toast(`Could not open the print panel: ${e}.`, "error")) },
     { label: "Rename Terminal…", also: "isim name", run: () => palette.openPrompt({ placeholder: "Terminal name (empty: automatic)", hint: "Enter renames this terminal.", multiline: false, value: t.name ?? "", onSubmit: (v) => tabs.renameTab(t, v), onClose: () => t.term.focus() }) },
     { label: "Duplicate Terminal", also: "copy clone", run: () => void tabs.duplicate(t) },
     { label: "Close Other Terminals", when: () => tabs.wsTabs(ws).length > 1, run: async () => { if (await ask(`Close the other ${tabs.wsTabs(ws).length - 1} terminals in ${ws.name}?`, { title: "Close other terminals?", okLabel: "Close", cancelLabel: "Cancel" })) tabs.closeOthers(t); } },
@@ -1269,7 +1325,6 @@ const TOGGLES: [keyof Settings, string, string][] = [
   ["copyOnSelect", "Copy on Select", "kopyala"],
   ["cursorBlink", "Blinking Cursor", "imleç"],
   ["confirmQuit", "Ask Before Quitting", "çıkış"],
-  ["appleNotes", "Mirror Notes to Apple Notes", "notlar"],
   ["gitPanel", "Git Changes Row", "git"],
   ["promptLibrary", "Prompt Library", "istem"],
   ["autoVenv", "Activate .venv in New Terminals", "python"],
@@ -1316,7 +1371,6 @@ function commands(): Cmd[] {
     { label: "Edit Prompts", when: () => settings.promptLibrary, run: () => void panels.editPrompts() },
     { label: "Task Queue", keys: "⌘⇧L", also: "görev sıra", run: () => panels.queue() },
     { label: "Schedule a Task…", also: "zamanla saat timer cron later", when: () => !!t, run: () => panels.queue(t, true) },
-    { label: "To-dos", keys: "⌘⇧E", run: () => panels.todos() },
     { label: "Running Processes and Memory", run: () => panels.procs() },
     { label: "Save Quick Command…", run: () => saveCommandPrompt() },
     ...ws.commands.map((c, i) => ({ label: `Send ${c}`, keys: i < 9 ? `⌥⌘${i + 1}` : undefined, run: () => tabs.send(c) })),
@@ -1333,7 +1387,6 @@ function commands(): Cmd[] {
     { label: "Previous Preview Tab", keys: "⌥⌘←", when: () => tabs.activeWs.open.length > 1, run: () => stepPvTab(-1) },
     ...AWAKE_CHOICES.map(([text, min]) => ({ label: `Keep the Mac Awake for ${text.toLowerCase()}`, run: () => void keepAwake(min) })),
     { label: "Let the Mac Sleep Again", when: () => awakeUntil > Date.now() / 1000, run: () => void keepAwake(0) },
-    { label: "Project Notes", keys: "⌘⇧N", run: () => openNotes() },
     { label: "Query Data…", when: () => settings.dataPanel, run: () => panels.data() },
     { label: "Add Existing Folder as Project…", run: () => void addProject() },
     { label: "New Project…", run: () => panels.newProject() },
@@ -1664,6 +1717,8 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
       active: tabs.workspaces.indexOf(tabs.activeWs),
       projects: tabs.workspaces.map((w) => ({
         name: w.name, path: pretty(w.root), commands: w.commands, hue: projectHue(w),
+        // The project's drawn mark (from Fawn's own set), or "" for its letter.
+        mark: (() => { const c = w.icon ?? (defaultIcon(w.name) ? "builtin:" + defaultIcon(w.name) : ""); return c.startsWith("builtin:") ? c.slice(8) : ""; })(),
         terminals: tabs.wsTabs(w).map((t) => ({
           key: t.key, title: tabs.title(t), kind: tabs.effectiveKind(t), cwd: pretty(t.cwd), status: phoneStatus(t),
           queue: t.queue?.items.length ? `${Math.min(t.queue.done, t.queue.items.length)}/${t.queue.items.length}` : "",

@@ -53,7 +53,7 @@ export class Completer {
   private files: { root: string; at: number; list: string[] } | null = null;
   private seq = 0;
 
-  constructor(private input: HTMLTextAreaElement, private root: () => string) {
+  constructor(private input: HTMLTextAreaElement, private root: () => string, private slash = true) {
     this.el.className = "chat-complete hidden";
     this.el.addEventListener("mousedown", (e) => e.preventDefault());
     input.addEventListener("input", () => void this.update());
@@ -75,7 +75,7 @@ export class Completer {
   private async update() {
     const my = ++this.seq;
     const tok = tokenAt(this.input.value, this.input.selectionStart ?? this.input.value.length);
-    if (!tok) return this.close();
+    if (!tok || (tok.kind === "/" && !this.slash)) return this.close();
     const root = this.root();
     let items: Item[];
     if (tok.kind === "/") {

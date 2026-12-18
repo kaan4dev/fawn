@@ -25,23 +25,24 @@
             <button id="btn-claude" class="launch" title="Go to Claude in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="claude"></i><span>Claude</span></button>
             <button id="btn-codex" class="launch" title="Go to Codex in this project. ⌥-click or right-click for new, continue or choose a session. ⌘J switches agents."><i data-icon="codex"></i><span>Codex</span></button>
           </div>
-          <div class="tools">
-            <button id="btn-term" class="tool" title="New terminal (⌘T)"><i data-icon="plus"></i></button>
-            <button id="btn-queue" class="tool" title="Task queue for this terminal (⌘⇧L)"><i data-icon="queue"></i></button>
-            <button id="btn-todos" class="tool" title="To-dos, synced with Reminders (⌘⇧E)"><i data-icon="todo"></i></button>
-            <button id="btn-notes" class="tool" title="Project notes (⌘⇧N)"><i data-icon="notes"></i></button>
-          </div>
         </div>
         <ul id="terms" aria-label="Terminals"></ul>
         <div id="servers" class="hidden" aria-label="Servers running in this project"></div>
         <button id="git-row" class="git-row hidden" title="Review, commit and push (⌘⇧G)"><i data-icon="repo"></i><span></span></button>
-        <div id="commands" aria-label="Saved commands"></div>
         <div id="files-bar">
           <button id="files-toggle" class="side-label" title="Show or hide the project's files"><span>Files</span><i data-icon="chevron"></i></button>
           <button id="btn-hidden" class="tool" title="Show hidden files"><i data-icon="eye"></i></button>
           <button id="btn-collapse" class="tool" title="Expand or collapse folders"><i data-icon="collapse"></i></button>
         </div>
         <ul id="files" aria-label="Project files"></ul>
+        <div id="side-foot">
+          <button id="side-model" class="hidden" title="The model Claude uses in this terminal. Click to switch."><span class="u-label">Model</span><span class="m-name"></span><i data-icon="chevron"></i></button>
+          <div id="usage" class="hidden" aria-label="Claude plan usage">
+            <div class="u-top"><span class="u-label">This week</span><span class="u-pct"></span></div>
+            <div class="u-bar"><i></i></div>
+            <div class="u-reset"></div>
+          </div>
+        </div>
       </aside>
 
       <main id="terminals">
@@ -54,7 +55,7 @@
         </div>
         <div id="tabbar" data-tauri-drag-region>
           <span class="bar-gap" data-tauri-drag-region></span>
-          <div id="view-seg" class="seg hidden" role="group" aria-label="Claude view"><button data-view="chat" title="Show Claude as a chat">Chat</button><button data-view="terminal" title="Show Claude's terminal">Terminal</button></div>
+          <div id="view-seg" class="seg hidden" role="group" aria-label="Agent view"><button data-view="chat" title="Show the agent as a chat">Chat</button><button data-view="terminal" title="Show the agent's terminal">Terminal</button></div>
           <button id="btn-awake" class="repo" title="Keep the Mac awake for a while so agents keep working; the screen can still turn off and lock"><i data-icon="awake"></i><span></span></button>
           <button id="btn-newfile" class="repo" title="New file (⌘N)"><i data-icon="newfile"></i></button>
         </div>
@@ -115,11 +116,6 @@
           <label class="check"><input name="phoneNotify" type="checkbox" /> Also send me an iMessage</label>
           <label>Your phone or Apple ID <input name="phone" placeholder="+90 5xx xxx xx xx" spellcheck="false" /></label>
           <p class="help">Fawn sends the message from this Mac's Messages app to you. <a href="#" id="phone-test">Send a test message</a></p>
-        </fieldset>
-        <fieldset>
-          <legend>Notes</legend>
-          <label class="check"><input name="appleNotes" type="checkbox" /> Copy project notes to Apple Notes</label>
-          <p class="help">Each project's notes appear in Apple Notes in a folder named Fawn, and from there on your iPhone. Edit them in Fawn; changes in Apple Notes are not copied back.</p>
         </fieldset>
         <fieldset>
           <legend>Phone</legend>

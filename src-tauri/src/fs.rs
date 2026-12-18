@@ -210,30 +210,6 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn note_file(app: &tauri::AppHandle, root: &str) -> Result<std::path::PathBuf, String> {
-    use std::hash::{Hash, Hasher};
-    use tauri::Manager;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    root.hash(&mut h);
-    let base: String = Path::new(root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-        .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("notes");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(format!("{base}-{:016x}.md", h.finish())))
-}
-
-/// Notes for a project live in Fawn's data folder, never inside the project.
-#[tauri::command]
-pub fn read_note(app: tauri::AppHandle, root: String) -> Result<(String, String), String> {
-    let f = note_file(&app, &root)?;
-    let text = std::fs::read_to_string(&f).unwrap_or_default();
-    Ok((f.to_string_lossy().into_owned(), text))
-}
-
-#[tauri::command]
-pub fn write_note(app: tauri::AppHandle, root: String, text: String) -> Result<(), String> {
-    std::fs::write(note_file(&app, &root)?, text).map_err(|e| e.to_string())
-}
 
 fn state_file(app: &tauri::AppHandle, name: &str) -> Result<std::path::PathBuf, String> {
     use tauri::Manager;

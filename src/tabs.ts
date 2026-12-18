@@ -63,6 +63,8 @@ export interface Workspace {
   open: string[];
   /** The project's light (hue 0–359); null: derived from its name. */
   hue: number | null;
+  /** Its mark: null (chosen from the name), "letter", "builtin:<id>" or "file:<path>". */
+  icon: string | null;
 }
 
 export interface Connection {
@@ -152,7 +154,7 @@ export function outputSince(term: Terminal, fromLine: number, maxLines = 120, ma
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null; fg_pid: number | null }
 
 interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[]; view?: "chat"; session?: string | null }
-interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[]; hue?: number | null }[] }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[]; hue?: number | null; icon?: string | null }[] }
 
 const THEME = {
   // Transparent: the terminal sits on its sheet like everything else (Aurora).
@@ -274,7 +276,16 @@ const YOLO_FLAG: Record<Agent, string> = {
 export function yolo(kind: Agent): boolean { return localStorage.getItem(`fawn.yolo.${kind}`) !== "off"; }
 export function setYolo(kind: Agent, on: boolean) { localStorage.setItem(`fawn.yolo.${kind}`, on ? "on" : "off"); }
 
+/** Settings file Claude starts with in Fawn (its status line saves plan usage, see usage.rs); "" for none. */
+let usageSettings = "";
+export function setUsageSettings(path: string | null) { usageSettings = path && path.startsWith("/") ? path : ""; }
+
 export function agentCommand(kind: Agent, mode: LaunchMode): string {
+  const base = agentCommandBase(kind, mode);
+  return kind === "claude" && usageSettings ? `${base} --settings ${quotePath(usageSettings)}` : base;
+}
+
+function agentCommandBase(kind: Agent, mode: LaunchMode): string {
   // Session ids reach a shell, so they are checked against the id alphabet first.
   const base = typeof mode === "object"
     ? (/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(mode.session) ? (kind === "claude" ? `claude --resume ${mode.session}` : `codex resume ${mode.session}`) : kind)
@@ -352,6 +363,7 @@ export class Tabs {
 
   async init() {
     homeDir = await invoke<string>("home_dir");
+    setUsageSettings(await invoke<string | null>("usage_settings").catch(() => null));
     await invoke("pty_kill_all"); // a webview reload must not leave orphaned shells behind
     await listen<number>("pty-exit", (e) => {
       const t = this.tabs.find((x) => x.ptyId === e.payload);
@@ -387,8 +399,9 @@ export class Tabs {
         ws.expanded = new Set(s.expanded ?? []);
         ws.commands = s.commands ?? [];
         ws.connections = s.connections ?? [];
-        ws.open = (s.open ?? []).filter((k) => typeof k === "string").slice(-12);
+        ws.open = (s.open ?? []).filter((k) => typeof k === "string" && !/^(notes:|todos:)/.test(k)).slice(-12);
         ws.hue = typeof s.hue === "number" && s.hue >= 0 && s.hue < 360 ? Math.round(s.hue) : null;
+        ws.icon = typeof s.icon === "string" && /^(letter|builtin:\w+|file:\/.+)$/.test(s.icon) ? s.icon : null;
         // Each Claude terminal resumes its own conversation. Without a saved one (older saves) only
         // the first continues the latest; the rest start new, so two never share one conversation.
         const resumed = new Set<string>();
@@ -403,7 +416,7 @@ export class Tabs {
           }
           const t = await this.open(st.cwd, st.launched, false, ws, mode);
           if (typeof mode === "object") t.session = mode.session;
-          t.previewPath = st.previewPath ?? null;
+          t.previewPath = st.previewPath && !/^(notes:|todos:)/.test(st.previewPath) ? st.previewPath : null;
           t.name = st.name ?? null;
           if (st.view === "chat") void this.setView(t, "chat");
           if (st.queue?.items?.length) {
@@ -446,7 +459,7 @@ export class Tabs {
   // ---------- projects ----------
 
   addWorkspace(name: string, root: string, switchTo = true): Workspace {
-    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [], open: [], hue: null };
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [], open: [], hue: null, icon: null };
     this.workspaces.push(ws);
     if (!this.activeWs) this.activeWs = ws;
     if (switchTo) this.switchWs(ws);
@@ -605,15 +618,17 @@ export class Tabs {
 
   /** Show a Claude tab as a chat or as its terminal. Both views drive the same running Claude. */
   async setView(t: Tab, view: "terminal" | "chat", remember = false) {
-    if (view === "chat" && t.launched !== "claude" && t.kind !== "claude") return;
+    const agent: "claude" | "codex" = t.launched === "codex" || t.kind === "codex" ? "codex" : "claude";
+    if (view === "chat" && t.launched !== "claude" && t.kind !== "claude" && agent !== "codex") return;
     if (remember) localStorage.setItem("fawn.claudeView", view);
     if (view === "chat" && !t.chat) {
       const { ChatView } = await import("./chat");
       if (!this.tabs.includes(t)) return;
       // Two quick calls both waited for the import: the first one builds the view.
       if (!t.chat) t.chat = new ChatView({
-        running: () => t.kind === "claude",
-        pid: () => (t.kind === "claude" ? t.fgPid : null),
+        agent: () => agent,
+        running: () => t.kind === agent,
+        pid: () => (t.kind === agent ? t.fgPid : null),
         cwd: () => t.cwd,
         root: () => t.ws.root,
         lastOutput: () => t.lastOutput,
@@ -628,13 +643,14 @@ export class Tabs {
           if (performance.now() - t.agentStartedAt < 25000) return;
           if (t.kind !== "shell") return; // something else is in front: never type into it
           t.agentStartedAt = performance.now();
-          void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", t.session ? { session: t.session } : "continue") + "\r" });
+          void invoke("pty_write", { id: t.ptyId, data: agentCommand(agent, agent === "claude" && t.session ? { session: t.session } : "continue") + "\r" });
         },
         openFile: (path, line) => this.onFileLink(path.startsWith("~/") ? homeDir + path.slice(1) : path, line ?? 0),
         fileMenu: (path, add) => this.onFileMenu(path, add),
         home: () => homeDir,
         openUrl: (url) => this.onLink(url, true),
         showTerminal: () => void this.setView(t, "terminal", true),
+        commands: () => t.ws.commands,
       });
       if (!t.chat.el.isConnected) t.el.appendChild(t.chat.el);
     }
@@ -1384,6 +1400,7 @@ export class Tabs {
           // Panels tied to one terminal or one run do not survive a restart.
           open: ws.open.filter((k) => !/^(queue:|new-project:)/.test(k)),
           hue: ws.hue,
+          icon: ws.icon,
         };
       }),
     };
@@ -1418,12 +1435,12 @@ export const strongest = (list: Status[]): Status => list.reduce<Status>((a, b) 
 export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && e.altKey && /^Digit[1-9]$/.test(e.code)) return true; // send quick command n
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
-  if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l", "e", "h"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue, to-dos, replace
+  if (e.metaKey && e.shiftKey && ["c", "m", "f", "g", "l", "h"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue, to-dos, replace
   if (e.metaKey && e.key === ";") return true; // prompt library
   if (e.metaKey && !e.shiftKey && e.key === ".") return true; // focus mode
   if (e.metaKey && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return true; // preview tabs
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
-  if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");
+  if (e.metaKey && e.key.toLowerCase() === "f") { const t = e.target as HTMLElement | null; return !!t?.closest?.(".term") && !t.closest(".chat"); }
   if (e.ctrlKey && e.key === "Tab") return true;
   if (e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) return true; // ⌃1–9: projects
   if (!e.metaKey) return false;

@@ -9,7 +9,7 @@ import * as palette from "./palette";
 import { settings } from "./settings";
 import { icon } from "./icons";
 import { acceptFiles } from "./attachfield";
-import { parsePrompts, fillPrompt, promptVars, openTasks } from "./promptlib";
+import { parsePrompts, fillPrompt, promptVars } from "./promptlib";
 import { firstAt, nextAt, describe as describeWhen, type Repeat } from "./schedulelib";
 
 interface Deps {
@@ -50,10 +50,9 @@ export function createPanels(d: Deps) {
   function overview(ws: Workspace = tabs.activeWs) {
     d.showCustom(`overview:${ws.root}`, ws.name, pretty(ws.root), async (host, alive) => {
       host.classList.add("overview");
-      const [git, sessions, note] = await Promise.all([
+      const [git, sessions] = await Promise.all([
         invoke<any>("git_summary", { path: ws.root }).catch(() => null),
         invoke<{ agent: "claude" | "codex"; id: string; title: string; updated: number }[]>("agent_sessions", { root: ws.root }).catch(() => []),
-        invoke<[string, string]>("read_note", { root: ws.root }).catch(() => ["", ""] as [string, string]),
       ]);
       if (!alive()) return;
 
@@ -94,15 +93,6 @@ export function createPanels(d: Deps) {
         if (settings.gitPanel) r.appendChild(button("Review changes", () => review(ws)));
       }
 
-      const tasks = openTasks(note[1]);
-      const n = section(host, "Open tasks");
-      if (tasks.length) {
-        const ul = el("ul", "otasks");
-        tasks.slice(0, 8).forEach((t) => ul.appendChild(el("li", "", t)));
-        n.appendChild(ul);
-        if (tasks.length > 8) n.appendChild(el("p", "odim", `and ${tasks.length - 8} more`));
-      } else n.appendChild(el("p", "odim", "No open tasks in this project's notes. Add lines like “- [ ] check the ETL”."));
-      n.appendChild(button("Open notes", () => d.open("notes:" + ws.root)));
 
       const servers = d.servers();
       if (servers.length) {
@@ -263,15 +253,6 @@ Write tests for {{what}}. Use the test setup the project already has and run the
   // ------------------------------------------------------------------ search everywhere (⌘⇧F)
 
   interface Hit { label: string; detail: string; run: () => void; rank: number }
-  const noteCache = new Map<string, { at: number; text: string }>();
-
-  async function notes(ws: Workspace) {
-    const c = noteCache.get(ws.root);
-    if (c && Date.now() - c.at < 20000) return c.text;
-    const [, text] = await invoke<[string, string]>("read_note", { root: ws.root }).catch(() => ["", ""] as [string, string]);
-    noteCache.set(ws.root, { at: Date.now(), text });
-    return text;
-  }
 
   function terminalHits(q: string): Hit[] {
     const needle = q.toLowerCase();
@@ -304,21 +285,14 @@ Write tests for {{what}}. Use the test setup the project already has and run the
   function searchEverywhere() {
     let timer = 0;
     palette.openList({
-      placeholder: "Search terminals, notes, files and past conversations",
+      placeholder: "Search terminals, files and past conversations",
       empty: "Nothing found. Type at least two letters.",
       onClose: () => tabs.active?.term.focus(),
       items: (q) => new Promise<palette.PItem[]>((resolve) => {
         clearTimeout(timer);
         if (q.length < 2) return resolve([]);
         timer = window.setTimeout(async () => {
-          const needle = q.toLowerCase();
           const out: Hit[] = terminalHits(q);
-          for (const ws of tabs.workspaces) {
-            const text = await notes(ws);
-            text.split("\n").forEach((line, i) => {
-              if (line.toLowerCase().includes(needle)) out.push({ label: line.trim().slice(0, 90), detail: `Notes: ${ws.name}, line ${i + 1}`, rank: 2, run: () => { tabs.switchWs(ws); d.open("notes:" + ws.root); } });
-            });
-          }
           const [files, chats] = await Promise.all([
             invoke<{ path: string; line: number; text: string }[]>("search_files", { root: tabs.activeWs.root, query: q }).catch(() => []),
             invoke<{ agent: "claude" | "codex"; id: string; cwd: string | null; title: string; snippet: string; updated: number }[]>("search_chats", { query: q }).catch(() => []),
@@ -788,21 +762,14 @@ Write tests for {{what}}. Use the test setup the project already has and run the
   }
 
   /** Called on every model change; keeps an open queue panel up to date. */
-  const refresh = () => { redrawQueue?.(); redrawTodos?.(); };
+  const refresh = () => { redrawQueue?.(); };
 
-  // ------------------------------------------------------------------ to-dos (Reminders)
+  // ------------------------------------------------------------------ running processes
 
-  let redrawTodos: (() => void) | null = null;
   function procs() {
     d.showCustom("procs:", "Running processes", "What runs in Fawn's terminals, and the memory it takes", async (host) => {
       const { buildProcs } = await import("./procs");
       buildProcs(host, tabs);
-    });
-  }
-  function todos() {
-    d.showCustom("todos:", "To-dos", "Synced with the Fawn list in Reminders", async (host) => {
-      const { buildTodos } = await import("./todos");
-      redrawTodos = buildTodos(host, tabs);
     });
   }
 
@@ -816,5 +783,5 @@ Write tests for {{what}}. Use the test setup the project already has and run the
     });
   }
 
-  return { overview, review, prompts, editPrompts, searchEverywhere, replaceInFiles, queue, newProject, refresh, data, todos, procs };
+  return { overview, review, prompts, editPrompts, searchEverywhere, replaceInFiles, queue, newProject, refresh, data, procs };
 }

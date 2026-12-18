@@ -192,7 +192,7 @@ fn claude_turn(cwd: &str, home: &Path, prompt: &str, since: u64) -> Option<bool>
     claude_files(cwd, home, since).iter().find_map(|p| turn_in(&parse(p), prompt, claude_prompt, claude_end))
 }
 
-fn codex_files(cwd: &str, home: &Path, since: u64) -> Vec<PathBuf> {
+pub(crate) fn codex_files(cwd: &str, home: &Path, since: u64) -> Vec<PathBuf> {
     let mut files = vec![];
     walk(&home.join(".codex/sessions"), &mut files, 0);
     let recent: Vec<PathBuf> = files.into_iter().filter(|p| mtime(p) + 5000 >= since).collect();

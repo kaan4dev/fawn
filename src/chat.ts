@@ -6,7 +6,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { marked } from "marked";
-import { safeHtml, neuterLinks, escapeHtml } from "./util";
+import { safeHtml, neuterLinks, escapeHtml, writeOwn } from "./util";
 import { icon } from "./icons";
 import { acceptFiles } from "./attachfield";
 import { menuKeys, freeTextOption, inputBoxText, type ScreenMenu, type ScreenPanel } from "./reply";
@@ -26,7 +26,9 @@ interface Chunk { items: Item[]; next: number; partial: boolean; reset: boolean;
 interface Source { session: string; path: string }
 
 export interface ChatHost {
-  /** Claude is the foreground process of the terminal. */
+  /** Which agent this chat is for. */
+  agent(): "claude" | "codex";
+  /** The agent is the foreground process of the terminal. */
   running(): boolean;
   /** Claude's process id, to find its session. */
   pid(): number | null;
@@ -49,6 +51,8 @@ export interface ChatHost {
   home(): string;
   openUrl(url: string): void;
   showTerminal(): void;
+  /** The project's saved quick commands. */
+  commands(): string[];
 }
 
 const QUIET = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
@@ -84,15 +88,73 @@ function seconds(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
+const tick = (t: string) => (t.includes("`") ? "`` " + t + " ``" : "`" + t + "`");
+
+/** One line for a tool call in an export: Ran `npm test`, Edited `a.ts`… */
+function toolLine(name: string, i: Record<string, unknown>): string {
+  const file = str(i.file_path) || str(i.notebook_path) || str(i.path);
+  switch (name) {
+    case "Bash": return `Ran ${tick(str(i.command).split("\n")[0])}`;
+    case "Edit": case "MultiEdit": return `Edited ${tick(file)}`;
+    case "Write": return `Wrote ${tick(file)}`;
+    case "Read": return `Read ${tick(file)}`;
+    case "Grep": return `Searched ${tick(str(i.pattern))}`;
+    case "Glob": case "LS": return `Listed ${tick(str(i.pattern) || file)}`;
+    default: return name;
+  }
+}
+
+/** The conversation as Markdown: your messages, the agent's answers, one line per tool it used. */
+export function chatMarkdown(items: Item[], agent: "claude" | "codex", cwd: string, when: Date): string {
+  const who = agent === "codex" ? "Codex" : "Claude";
+  const out: string[] = [`# Conversation with ${who}`, `${cwd} · ${when.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`];
+  let speaker = "", bullets = false;
+  const say = (h: string) => { if (speaker !== h) { out.push(`## ${h}`); speaker = h; bullets = false; } };
+  const push = (t: string, bullet = false) => {
+    if (bullet && bullets) out[out.length - 1] += "\n" + t; else out.push(t);
+    bullets = bullet;
+  };
+  for (const it of items) {
+    switch (it.k) {
+      case "user": if (/^\[Request interrupted by user[^\]]*\]$/.test(it.text.trim())) { push("_Stopped_"); break; } speaker = ""; say("You"); push(it.text + (it.images ? `\n\n_${it.images} image${it.images === 1 ? "" : "s"} attached_` : "")); break;
+      case "cmd": say("You"); push(tick(it.text)); break;
+      case "text": say(who); push(it.text); break;
+      case "tool": say(who); push("- " + toolLine(it.name, it.input), true); break;
+      case "compact": push("_Conversation compacted. Earlier details were summarised._"); break;
+      case "end": if (it.ms && it.ms > 15000) push(`_Worked for ${seconds(it.ms)}_`); break;
+    }
+  }
+  return out.join("\n\n") + "\n";
+}
+
 export class ChatView {
   readonly el = el("div", "chat");
   private scroller = el("div", "chat-scroll");
   private feed = el("div", "chat-feed");
   private live = el("div", "chat-live");
   private input = el("textarea", "chat-input");
-  private stopBtn = el("button", "chat-stop");
-  private modelBtn = el("button", "chat-pill");
-  private planBtn = el("button", "chat-pill");
+  /** Send, or ■ Stop while Claude works and the box is empty. */
+  private sendBtn = el("button", "chat-send");
+  /** How full the context is, by the model pill; twice clicked, /compact. */
+  private ctxBtn = el("button", "chat-ctx hidden");
+  private ctxPct = -1;
+  private ctxTick = 0;
+  private ctxArmed = 0;
+  /** ⌘F: find in the conversation. */
+  private find = el("div", "chat-find hidden");
+  private findInput = el("input", "chat-find-input");
+  private findCount = el("span", "chat-find-count");
+  private hits: Range[] = [];
+  private hit = 0;
+  /** Select text in the conversation, Quote: it goes out above your message as "> …". */
+  private quotes: string[] = [];
+  private quoteBtn = el("button", "chat-quote hidden", "Quote");
+  private quoteText = "";
+  /** Long pastes wait as chips above the box and go out with the message. */
+  private pastes: string[] = [];
+  private pasteRow = el("div", "chat-pastes");
+  /** The project's quick commands (/park…), one click each. */
+  private cmdRow = el("button", "chat-cmd-btn hidden");
   private model = "";
   private state = el("span", "chat-state");
   private src: Source | null = null;
@@ -119,31 +181,49 @@ export class ChatView {
     this.input.placeholder = PLACEHOLDER;
     this.input.title = "Enter sends, Shift-Enter adds a line. / for commands; paste images or drop files.";
     this.input.spellcheck = false;
-    acceptFiles(this.input);
-    this.input.addEventListener("input", () => this.autosize());
+    acceptFiles(this.input, () => this.host.root());
+    this.input.addEventListener("input", () => { this.autosize(); this.drawSend(); });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); }
       else if (e.key === "Escape" && this.working() && !this.input.value) { e.preventDefault(); this.host.keys("\x1b"); }
     });
-    this.stopBtn.innerHTML = `<i></i><span>Stop</span>`;
-    this.stopBtn.title = "Stop Claude (Esc)";
-    this.stopBtn.addEventListener("click", () => this.host.keys("\x1b"));
-    const sendBtn = el("button", "chat-send");
-    sendBtn.innerHTML = icon("up", 14);
-    sendBtn.title = "Send (Enter). Shift-Enter for a new line.";
-    sendBtn.addEventListener("click", () => this.submit());
+    this.sendBtn.addEventListener("click", () => (this.stopMode() ? this.host.keys("\x1b") : this.submit()));
+    this.drawSend();
+    this.ctxBtn.addEventListener("click", () => this.compact());
     // Model and Plan mode, without typing a command.
-    this.modelBtn.title = "Model Claude uses here";
-    this.modelBtn.addEventListener("click", (e) => { e.stopPropagation(); this.modelMenu(); });
-    this.planBtn.textContent = "Plan";
-    this.planBtn.title = "Plan mode: Claude plans first and asks before changing anything (Shift-Tab in the terminal)";
-    this.planBtn.addEventListener("click", () => void this.togglePlan());
     const bar = el("div", "chat-bar");
-    bar.append(this.state, this.modelBtn, this.planBtn, this.stopBtn, sendBtn);
-    composer.append(this.input, bar);
+    bar.append(this.state, this.cmdRow, this.ctxBtn, this.sendBtn);
+    composer.append(this.pasteRow, this.input, bar);
+    this.input.addEventListener("paste", (ev) => {
+      const t = (ev as ClipboardEvent).clipboardData?.getData("text/plain") ?? "";
+      const lines = t.split("\n").length;
+      if (lines < 6 && t.length < 700) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      this.pastes.push(t.replace(/\s+$/, ""));
+      this.drawPastes();
+    }, true);
+    // ⌘↑ / ⌘↓: your previous or next message (in the box only while it is empty).
+    this.el.addEventListener("keydown", (e) => {
+      if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); e.stopPropagation(); this.openFind(); return; }
+      if (!e.metaKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      if (e.target === this.input && this.input.value) return;
+      e.preventDefault();
+      this.jump(e.key === "ArrowUp" ? -1 : 1);
+    });
     // "/" commands and "@" files, loaded with the chat (small, no dependencies beyond invoke).
-    void import("./complete").then(({ Completer }) => { const c = new Completer(this.input, () => this.host.root()); composer.prepend(c.el); });
-    this.el.append(this.scroller, composer);
+    void import("./complete").then(({ Completer }) => { const c = new Completer(this.input, () => this.host.root(), this.host.agent() === "claude"); composer.prepend(c.el); });
+    if (host.agent() === "codex") {
+      this.input.placeholder = "Message Codex";
+    }
+    this.buildFind();
+    this.quoteBtn.title = "Quote this in your next message";
+    this.quoteBtn.addEventListener("mousedown", (e) => e.preventDefault()); // keeps the selection
+    this.quoteBtn.addEventListener("click", () => this.addQuote());
+    this.feed.addEventListener("mouseup", () => setTimeout(() => this.placeQuote(), 0));
+    this.el.addEventListener("mousedown", (e) => { if (e.target !== this.quoteBtn) this.quoteBtn.classList.add("hidden"); });
+    this.scroller.addEventListener("scroll", () => this.quoteBtn.classList.add("hidden"), { passive: true });
+    this.el.append(this.find, this.scroller, composer, this.quoteBtn);
     this.el.addEventListener("click", (e) => {
       const r = (e.target as HTMLElement).closest<HTMLElement>(".chat-reveal");
       if (r) { e.preventDefault(); e.stopPropagation(); void invoke("reveal_in_finder", { path: this.abs(r.dataset.reveal!) }); return; }
@@ -194,14 +274,73 @@ export class ChatView {
 
   dispose() { this.visible = false; clearTimeout(this.timer); this.el.remove(); ChatView.wakeAll.delete(this); }
 
+  private drawPastes() {
+    const quotes = this.quotes.map((t, i) => {
+      const chip = el("div", "paste-chip quote-chip");
+      chip.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 4v8M6.5 6h6.5M6.5 9h5"/></svg>`;
+      const flat = t.replace(/\s+/g, " ");
+      chip.append(el("b", "", "Quote"), el("span", "", flat.length > 44 ? flat.slice(0, 44) + "…" : flat));
+      const x = el("button", "paste-x", "×");
+      x.title = "Remove";
+      x.addEventListener("click", (e) => { e.stopPropagation(); this.quotes.splice(i, 1); this.drawPastes(); this.drawSend(); });
+      chip.append(x);
+      chip.title = t.length > 600 ? t.slice(0, 600) + "…" : t;
+      return chip;
+    });
+    this.pasteRow.replaceChildren(...quotes, ...this.pastes.map((t, i) => {
+      const chip = el("div", "paste-chip");
+      const n = t.split("\n").length;
+      chip.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 1.8h5l3.2 3.2v9H4z"/><path d="M6 8h4M6 10.5h4"/></svg>`;
+      chip.append(el("b", "", "Pasted text"), el("span", "", `${n} line${n === 1 ? "" : "s"}`));
+      const x = el("button", "paste-x", "×");
+      x.title = "Remove";
+      x.addEventListener("click", (e) => { e.stopPropagation(); this.pastes.splice(i, 1); this.drawPastes(); });
+      chip.append(x);
+      chip.title = "Show what you pasted";
+      chip.addEventListener("click", () => {
+        const open = this.pasteRow.querySelector(".paste-peek");
+        open?.remove();
+        if (open?.getAttribute("data-i") === String(i)) return;
+        const peek = el("pre", "paste-peek", t.length > 6000 ? t.slice(0, 6000) + "\n…" : t);
+        peek.setAttribute("data-i", String(i));
+        this.pasteRow.append(peek);
+      });
+      return chip;
+    }));
+  }
+
+  /** A long message of yours shows its start, with Show all. */
+  private fold(b: HTMLElement, text: string) {
+    if (text.split("\n").length <= 10 && text.length <= 900) return;
+    b.classList.add("long");
+    const more = el("button", "chat-more", "Show all");
+    more.addEventListener("click", (e) => { e.stopPropagation(); const open = b.classList.toggle("open"); more.textContent = open ? "Show less" : "Show all"; });
+    b.append(more);
+  }
+
+  /** Scroll to your previous (-1) or next (1) message. */
+  private jump(d: number) {
+    const mine = [...this.feed.querySelectorAll<HTMLElement>(".chat-user")];
+    if (!mine.length) return;
+    const top = this.scroller.getBoundingClientRect().top + 12;
+    const pos = mine.map((m) => m.getBoundingClientRect().top - top);
+    const target = d < 0 ? [...mine].reverse().find((_, k) => pos[mine.length - 1 - k] < -4) : mine.find((_, k) => pos[k] > 4);
+    if (!target) return;
+    target.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    target.classList.remove("flash"); void target.offsetWidth; target.classList.add("flash");
+  }
+
   private submit() {
-    const text = this.input.value.trim();
+    const typed = this.input.value.trim();
+    const quoted = this.quotes.map((q) => q.split("\n").map((l) => "> " + l).join("\n"));
+    const text = [...quoted, typed, ...this.pastes].filter(Boolean).join("\n\n");
     if (!text) return;
     // A question that takes an answer in your own words: what you write is that answer.
     const open = this.host.running() ? this.host.menu() : null;
     const free = open ? freeTextOption(open) : -1;
     if (open && free >= 0) {
       this.input.value = "";
+      this.quotes = []; this.pastes = []; this.drawPastes();
       this.autosize();
       void this.answerFree(open, free, text);
       return;
@@ -214,7 +353,10 @@ export class ChatView {
       return;
     }
     this.input.value = "";
+    this.pastes = []; this.quotes = [];
+    this.drawPastes();
     this.autosize();
+    this.drawSend();
     void this.deliver(this.addPending(text));
   }
 
@@ -267,6 +409,8 @@ export class ChatView {
    * then comes back to the box here to edit.
    */
   private async editSent(bubble: HTMLElement, text: string) {
+    // Claude's own status can lag a moment behind the end of a turn: give it a few seconds.
+    if (this.host.running() && (this.working() || this.host.menu())) await this.waitFor(() => !this.working() && !this.host.menu(), 5000);
     if (!this.host.running() || this.working() || this.host.menu()) { this.state.textContent = "Wait until Claude is done, then edit."; return; }
     await this.closePanel();
     const LIST = /restore the code and\/or conversation to the point before/i;
@@ -322,13 +466,15 @@ export class ChatView {
     this.state.textContent = "Edit your message and press Enter.";
   }
 
+  /** The model this conversation uses, as "Opus 4.8", or "" while unknown. */
+  modelName = "";
+
   private drawModel() {
     const m = this.model.match(/claude-(\w+)-(\d+)-(\d+)/);
-    this.modelBtn.textContent = m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : "Model";
+    this.modelName = m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : "";
+    // The sidebar shows the model of the chat in front.
+    window.dispatchEvent(new Event("fawn:chat-model"));
   }
-
-  /** Plan mode is on when Claude's status line says so. */
-  private planOn(): boolean { return this.host.rows(6).some((l) => /plan mode on/i.test(l)); }
 
   private idleForCommand(): boolean {
     if (!this.host.running()) { this.state.textContent = "Claude is not running."; return false; }
@@ -336,9 +482,13 @@ export class ChatView {
     return true;
   }
 
-  private modelMenu() {
-    if (!this.idleForCommand()) return;
+  /** Choose the model (typed as /model), from a menu above `anchor` (the sidebar's model). */
+  modelMenu(anchor: HTMLElement) {
+    if (!this.idleForCommand()) { this.state.classList.add("nudge"); return; }
     const box = el("div", "chat-complete chat-model-menu");
+    const r = anchor.getBoundingClientRect();
+    box.style.left = `${r.left}px`;
+    box.style.bottom = `${innerHeight - r.top + 6}px`;
     const close = () => { box.remove(); removeEventListener("mousedown", away, true); };
     const away = (e: MouseEvent) => { if (!box.contains(e.target as Node)) close(); };
     for (const [name, arg, what] of [["Opus", "opus", "Most capable"], ["Sonnet", "sonnet", "Fast and capable"], ["Haiku", "haiku", "Fastest, for small tasks"], ["Default", "default", "The model your plan suggests"]]) {
@@ -355,20 +505,8 @@ export class ChatView {
       });
       box.append(row);
     }
-    this.modelBtn.parentElement!.parentElement!.append(box);
+    document.body.append(box);
     addEventListener("mousedown", away, true);
-  }
-
-  /** Shift-Tab moves Claude through its modes; stop when plan mode is on (or off). */
-  private async togglePlan() {
-    if (!this.idleForCommand()) return;
-    const want = !this.planOn();
-    for (let i = 0; i < 5 && this.planOn() !== want; i++) {
-      this.host.keys("\x1b[Z");
-      await new Promise((r) => setTimeout(r, 350));
-    }
-    this.planBtn.classList.toggle("on", this.planOn());
-    if (this.planOn() !== want) this.state.textContent = "Plan mode did not change. Use Shift-Tab in the terminal.";
   }
 
   /** Answer a menu in your own words: go to its "Type something" option, type, press Enter. */
@@ -396,6 +534,7 @@ export class ChatView {
   private addPending(text: string): Pending {
     const b = el("div", "chat-user pending");
     b.textContent = text;
+    this.fold(b, text);
     const note = el("div", "chat-pending-note", "Sending…");
     const wrap = el("div", "chat-user-wrap");
     wrap.append(b, note);
@@ -495,6 +634,210 @@ export class ChatView {
     return false;
   }
 
+  // ---------------------------------------------------------------- stop, context, find, quote, export
+
+  private drawCmds() {
+    const n = this.host.commands().length;
+    this.cmdRow.classList.toggle("hidden", !n);
+    if (this.cmdRow.firstChild) return;
+    this.cmdRow.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z"/></svg>`;
+    this.cmdRow.title = "Quick commands";
+    this.cmdRow.addEventListener("click", (e) => { e.stopPropagation(); this.cmdMenu(); });
+  }
+
+  /** The project's quick commands in a small menu above their button. */
+  private cmdMenu() {
+    const open = this.el.querySelector(".chat-cmd-menu");
+    if (open) { open.remove(); return; }
+    const box = el("div", "chat-complete chat-cmd-menu");
+    const close = () => { box.remove(); removeEventListener("mousedown", away, true); };
+    const away = (e: MouseEvent) => { if (!box.contains(e.target as Node) && e.target !== this.cmdRow && !this.cmdRow.contains(e.target as Node)) close(); };
+    this.host.commands().forEach((cmd, i) => {
+      const row = el("div", "cc-row");
+      row.append(el("span", "cc-label", cmd), el("span", "cc-detail", i < 9 ? `⌥⌘${i + 1}` : ""));
+      row.title = "Click sends it. Right-click for more.";
+      row.addEventListener("click", () => { close(); void this.deliver(this.addPending(cmd)); });
+      row.addEventListener("contextmenu", (e) => { e.preventDefault(); close(); window.dispatchEvent(new CustomEvent("fawn:command-menu", { detail: cmd })); });
+      box.append(row);
+    });
+    const add = el("div", "cc-row cc-add");
+    add.append(el("span", "cc-detail", "Save a quick command…"));
+    add.addEventListener("click", () => { close(); window.dispatchEvent(new Event("fawn:save-command")); });
+    box.append(add);
+    this.cmdRow.closest(".chat-composer")!.append(box);
+    addEventListener("mousedown", away, true);
+  }
+
+  private stopMode(): boolean {
+    if (this.input.value.trim() || this.pastes.length || this.quotes.length || !this.host.running()) return false;
+    return this.working() || !!this.host.menu();
+  }
+
+  private drawSend() {
+    const stop = this.stopMode();
+    if (this.sendBtn.firstChild && this.sendBtn.classList.contains("stop") === stop) return;
+    this.sendBtn.classList.toggle("stop", stop);
+    this.sendBtn.innerHTML = stop ? "<i></i>" : icon("up", 14);
+    const who = this.host.agent() === "codex" ? "Codex" : "Claude";
+    this.sendBtn.title = stop ? `Stop ${who} (Esc)` : "Send (Enter). Shift-Enter for a new line.";
+  }
+
+  private drawCtx(pct: number) {
+    if (pct === this.ctxPct) return;
+    this.ctxPct = pct;
+    this.ctxBtn.classList.toggle("hidden", pct < 0);
+    if (pct < 0) return;
+    const C = 2 * Math.PI * 5.5, high = pct >= 80;
+    this.ctxBtn.classList.toggle("high", high);
+    this.ctxBtn.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" class="bg"/><circle cx="8" cy="8" r="5.5" class="fg" stroke-dasharray="${((C * Math.min(100, pct)) / 100).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 8 8)"/></svg><span>${this.ctxArmed ? "Compact?" : high ? `${pct}% · Compact` : `${pct}%`}</span>`;
+    this.ctxBtn.title = `Context ${pct}% full.${high ? " Compacting soon frees it." : ""} Click twice to compact the conversation now (/compact).`;
+  }
+
+  /** Two clicks: /compact summarises the conversation, which cannot be undone. */
+  private compact() {
+    if (!this.ctxArmed) {
+      this.ctxArmed = window.setTimeout(() => { this.ctxArmed = 0; const p = this.ctxPct; this.ctxPct = -2; this.drawCtx(p); }, 3500);
+      const p = this.ctxPct; this.ctxPct = -2; this.drawCtx(p);
+      this.ctxBtn.classList.add("armed");
+      return;
+    }
+    clearTimeout(this.ctxArmed); this.ctxArmed = 0;
+    this.ctxBtn.classList.remove("armed");
+    const p = this.ctxPct; this.ctxPct = -2; this.drawCtx(p);
+    if (!this.idleForCommand()) return;
+    void this.deliver(this.addPending("/compact"));
+  }
+
+  private buildFind() {
+    this.findInput.placeholder = "Find in chat";
+    this.findInput.spellcheck = false;
+    const btn = (d: string, title: string, f: () => void) => {
+      const b = el("button", "chat-find-btn");
+      b.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+      b.title = title;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", f);
+      return b;
+    };
+    this.findInput.addEventListener("input", () => { this.hit = 0; this.runFind(true); });
+    this.findInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); this.stepFind(e.shiftKey ? -1 : 1); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.closeFind(); }
+    });
+    this.find.append(this.findInput, this.findCount,
+      btn("M4 10l4-4 4 4", "Previous (Shift-Enter)", () => this.stepFind(-1)),
+      btn("M4 6l4 4 4-4", "Next (Enter)", () => this.stepFind(1)),
+      btn("M4.5 4.5l7 7M11.5 4.5l-7 7", "Close (Esc)", () => this.closeFind()));
+  }
+
+  private openFind() {
+    this.find.classList.remove("hidden");
+    const sel = getSelection()?.toString().trim() ?? "";
+    if (sel && !sel.includes("\n") && sel.length < 80) this.findInput.value = sel;
+    this.findInput.focus();
+    this.findInput.select();
+    this.runFind(true);
+  }
+
+  private closeFind() {
+    this.find.classList.add("hidden");
+    CSS.highlights?.delete("chat-find");
+    CSS.highlights?.delete("chat-find-cur");
+    this.hits = [];
+    this.input.focus();
+  }
+
+  private runFind(scroll: boolean) {
+    const q = this.findInput.value.toLowerCase();
+    this.hits = [];
+    if (q) {
+      const walk = document.createTreeWalker(this.feed, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.parentElement?.closest("button") || !n.parentElement?.getClientRects().length ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      for (let n = walk.nextNode(); n && this.hits.length < 1000; n = walk.nextNode()) {
+        const raw = n.textContent ?? "", t = raw.toLowerCase();
+        if (t.length !== raw.length) continue; // a letter whose lower case is longer would shift the offsets
+        for (let i = t.indexOf(q); i >= 0; i = t.indexOf(q, i + q.length)) {
+          const r = document.createRange();
+          r.setStart(n, i); r.setEnd(n, i + q.length);
+          this.hits.push(r);
+        }
+      }
+    }
+    if (this.hit >= this.hits.length) this.hit = 0;
+    this.showHit(scroll);
+  }
+
+  private stepFind(d: number) {
+    if (!this.hits.length) return;
+    this.hit = (this.hit + d + this.hits.length) % this.hits.length;
+    this.showHit(true);
+  }
+
+  private showHit(scroll: boolean) {
+    const cur = this.hits[this.hit];
+    if (typeof Highlight !== "undefined" && CSS.highlights) {
+      CSS.highlights.set("chat-find", new Highlight(...this.hits));
+      if (cur) CSS.highlights.set("chat-find-cur", new Highlight(cur)); else CSS.highlights.delete("chat-find-cur");
+    }
+    this.findCount.textContent = !this.findInput.value ? "" : this.hits.length ? `${this.hit + 1} of ${this.hits.length}` : "No results";
+    if (!scroll || !cur) return;
+    // Inside a long message that shows only its start: open it.
+    const long = cur.startContainer.parentElement?.closest<HTMLElement>(".long:not(.open)");
+    if (long) { long.classList.add("open"); const m = long.querySelector(".chat-more"); if (m) m.textContent = "Show less"; }
+    const r = cur.getBoundingClientRect(), box = this.scroller.getBoundingClientRect();
+    if (r.top < box.top + 48 || r.bottom > box.bottom - 24) this.scroller.scrollTop += r.top - box.top - box.height / 3;
+  }
+
+  private placeQuote() {
+    const sel = getSelection();
+    const t = sel?.toString().trim() ?? "";
+    if (!sel || !t || !sel.rangeCount || !this.feed.contains(sel.anchorNode) || !this.feed.contains(sel.focusNode)) { this.quoteBtn.classList.add("hidden"); return; }
+    this.quoteText = t.length > 4000 ? t.slice(0, 4000) + "…" : t;
+    const rects = sel.getRangeAt(0).getClientRects();
+    const last = rects[rects.length - 1] ?? sel.getRangeAt(0).getBoundingClientRect();
+    const box = this.el.getBoundingClientRect();
+    this.quoteBtn.style.left = `${Math.max(8, Math.min(box.width - 80, last.right - box.left - 24))}px`;
+    this.quoteBtn.style.top = `${Math.min(box.height - 40, last.bottom - box.top + 6)}px`;
+    this.quoteBtn.classList.remove("hidden");
+  }
+
+  private addQuote() {
+    if (!this.quoteText) return;
+    this.quotes.push(this.quoteText);
+    this.quoteText = "";
+    this.quoteBtn.classList.add("hidden");
+    getSelection()?.removeAllRanges();
+    this.drawPastes();
+    this.drawSend();
+    this.input.focus();
+  }
+
+  /** Export as Markdown: the conversation read again from the transcript, saved where you choose. */
+  async exportMarkdown(): Promise<string> {
+    if (!this.src) return "Nothing to export yet.";
+    const chunk = await invoke<Chunk>("chat_read", { path: this.src.path, from: 0, last: null });
+    const md = chatMarkdown(chunk.items, this.host.agent(), this.host.cwd(), new Date());
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const target = await save({ title: "Export chat", defaultPath: `${this.host.root()}/chat-${new Date().toISOString().slice(0, 10)}.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
+    if (!target) return "";
+    await writeOwn(target, new TextEncoder().encode(md));
+    return `Saved ${target.split("/").pop()}.`;
+  }
+
+  /** Export as PDF: the conversation as it looks here, in light print colours, through macOS's print panel (PDF ▸ Save as PDF). */
+  async exportPdf() {
+    let root = document.getElementById("print-root");
+    if (!root) { root = el("div"); root.id = "print-root"; document.body.append(root); }
+    const feed = this.feed.cloneNode(true) as HTMLElement;
+    feed.querySelectorAll("button, .chat-pending-note").forEach((b) => b.remove());
+    feed.querySelectorAll(".enter").forEach((n) => n.classList.remove("enter"));
+    feed.querySelectorAll(".long").forEach((n) => n.classList.add("open"));
+    const who = this.host.agent() === "codex" ? "Codex" : "Claude";
+    root.replaceChildren(el("h1", "", `Conversation with ${who}`), el("p", "print-sub", `${this.host.cwd()} · ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`), feed);
+    await invoke("print_page");
+  }
+
   private autosize() {
     this.input.style.height = "auto";
     this.input.style.height = Math.min(this.input.scrollHeight, 220) + "px";
@@ -502,6 +845,7 @@ export class ChatView {
 
   /** Claude's own word on whether it is working (its session record), read each tick. */
   private claudeStatus: string | null = null;
+  private statusTick = 0;
 
   private working(): boolean {
     if (!this.host.running() || this.host.menu() || this.host.panel()) return false;
@@ -522,8 +866,15 @@ export class ChatView {
     if (now) clearTimeout(this.timer);
     if (!document.hidden && !this.reading) {
       this.reading = true;
+      // Claude's own status: every other look is enough.
       const pid = this.host.running() ? this.host.pid() : null;
-      this.claudeStatus = pid ? await invoke<string | null>("claude_status", { pid }).catch(() => null) : null;
+      if (!pid || this.host.agent() !== "claude") this.claudeStatus = null;
+      else if (this.statusTick++ % 2 === 0) this.claudeStatus = await invoke<string | null>("claude_status", { pid }).catch(() => null);
+      // How full the context is: a small file Claude's status line keeps (see usage.rs).
+      if (this.host.agent() === "claude" && this.src && this.ctxTick++ % 4 === 0) {
+        const c = await invoke<{ used: number } | null>("claude_context", { session: this.src.session }).catch(() => null);
+        this.drawCtx(c ? Math.round(c.used) : -1);
+      }
       try { await this.read(); } catch { /* the next tick tries again */ }
       this.reading = false;
       this.drawLive();
@@ -531,11 +882,11 @@ export class ChatView {
     clearTimeout(this.timer);
     // Quick while something is expected (a stat of one file each time), gentle otherwise.
     const fast = performance.now() < this.fastUntil || this.working() || this.pending.some((p) => !p.done);
-    this.timer = window.setTimeout(() => void this.tick(), fast ? 300 : 1500);
+    this.timer = window.setTimeout(() => void this.tick(), fast ? 700 : 1600);
   }
 
   private async read(): Promise<void> {
-    const src = this.host.running() || !this.src ? await invoke<Source | null>("chat_source", { pid: this.host.pid(), cwd: this.host.cwd() }) : this.src;
+    const src = this.host.running() || !this.src ? await invoke<Source | null>("chat_source", { pid: this.host.pid(), cwd: this.host.cwd(), agent: this.host.agent() }) : this.src;
     if (!src) { if (!this.src) this.empty(); return; }
     if (!this.src || src.path !== this.src.path) { this.src = src; this.offset = 0; this.last = null; this.clear(); }
     const stick = this.atBottom() || this.offset === 0;
@@ -550,6 +901,7 @@ export class ChatView {
     // New lines arriving while you watch come in softly; a first load does not.
     if (animate) for (const n of [...this.feed.children].slice(before)) n.classList.add("enter");
     if (chunk.items.length) this.stick(stick);
+    if (chunk.items.length && !this.find.classList.contains("hidden")) this.runFind(false);
   }
 
   private clear() {
@@ -573,9 +925,15 @@ export class ChatView {
       case "queued": this.settle(it.text, true); break;
       case "model": this.model = it.name; this.drawModel(); break;
       case "user": {
+        // Stop (Esc) leaves this line in the transcript; it is not something you wrote.
+        if (/^\[Request interrupted by user[^\]]*\]$/.test(it.text.trim())) { this.feed.append(el("div", "chat-end", "Stopped")); break; }
         this.settle(it.text, false);
         const b = el("div", "chat-user");
-        b.textContent = it.text;
+        // Quotes ("> …" lines at the start) show as a quote above what you wrote.
+        const q = it.text.match(/^((?:>[^\n]*(?:\n|$))+)\s*/);
+        if (q) b.append(el("div", "chat-uq", q[1].replace(/^> ?/gm, "").trim()), document.createTextNode(it.text.slice(q[0].length)));
+        else b.textContent = it.text;
+        this.fold(b, it.text);
         void this.linkPaths(b);
         const edit = el("button", "chat-edit", "Edit");
         edit.title = "Go back to before this message and edit it (Claude's rewind)";
@@ -823,11 +1181,10 @@ export class ChatView {
     if (this.rewinding && !menu && !this.host.rows(45).some((l) => /restore the code and\/or conversation/i.test(l))) void this.afterRewind();
     const panel = this.host.running() && !menu ? this.host.panel() : null;
     const working = this.working();
-    this.planBtn.classList.toggle("on", this.host.running() && this.planOn());
-    this.modelBtn.classList.toggle("hidden", !this.model);
+    this.drawCmds();
     const spin = working ? spinnerText(this.host.rows()) : "";
     if (working) this.fastUntil = Math.max(this.fastUntil, performance.now() + 3000);
-    this.stopBtn.classList.toggle("on", working || !!menu);
+    this.drawSend();
     this.state.className = "chat-state" + (menu ? " asking" : working ? " busy" : "");
     if (!this.state.textContent?.startsWith("Answer") || !menu)
       // While Claude works, the line in the conversation says so; the box does not repeat it.

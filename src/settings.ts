@@ -12,8 +12,6 @@ export interface Settings {
   scrollback: number;
   /** Login shell to start; empty means the user's default shell. */
   shell: string;
-  /** Mirror project notes into Apple Notes (folder "Fawn"). */
-  appleNotes: boolean;
   /** On launch: ask whether to bring back the last session, always do, or start fresh. */
   restoreSession: "ask" | "always" | "never";
   /** Show a "N changes" row that opens the git review panel. */
@@ -64,7 +62,6 @@ const DEFAULTS: Settings = {
   confirmQuit: true,
   scrollback: 10000,
   shell: "",
-  appleNotes: true,
   restoreSession: "ask",
   gitPanel: true,
   promptLibrary: true,

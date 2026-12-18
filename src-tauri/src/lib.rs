@@ -1,7 +1,6 @@
 mod attach;
 mod awake;
 mod tasklog;
-mod reminders;
 mod procs;
 mod convert;
 mod data;
@@ -9,7 +8,6 @@ mod fs;
 mod inbox;
 mod git;
 mod newproject;
-mod notes;
 mod pty;
 mod quicklook;
 mod remote;
@@ -26,6 +24,7 @@ mod venv;
 mod sessions;
 mod chat;
 mod commands;
+mod usage;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
@@ -162,8 +161,6 @@ pub fn run() {
             fs::change_extension,
             fs::read_bytes,
             fs::write_bytes,
-            fs::read_note,
-            fs::write_note,
             fs::write_state,
             fs::read_state,
             attach::clipboard_read,
@@ -178,8 +175,6 @@ pub fn run() {
             convert::unique_path,
             convert::native_targets,
             convert::convert_native,
-            notes::apple_notes_sync,
-            reminders::reminders,
             procs::processes,
             venv::venv_path,
             procs::process_stop,
@@ -205,6 +200,10 @@ pub fn run() {
             chat::claude_session_id,
             chat::claude_status,
             commands::claude_commands,
+            usage::usage_settings,
+            usage::claude_usage,
+            usage::claude_context,
+            chat::print_page,
             selftest_dir,
             selftest_report,
             chat::chat_read,

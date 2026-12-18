@@ -43,14 +43,15 @@ Fawn is a [Tauri 2](https://tauri.app) app: a small Rust process that owns the t
 | `panels.ts` | Project overview, git review, task queue, new project, prompt library and search everywhere, rendered into the preview. |
 | `procs.ts` | Running processes panel; `procs.rs` lists each terminal's process tree with `ps` and only stops processes inside Fawn's terminals. |
 | `reply.ts` | Reads an agent's final message (from `sessions.rs` `agent_reply`): the question it ends on, and its first sentence. `screenMenu` reads a permission or choice menu off the screen for the chat view. |
-| `chat.ts` | Chat view of a Claude tab, loaded when first shown. Renders the transcript that `chat.rs` reads (`chat_source` finds the session from `~/.claude/sessions/<pid>.json`, `chat_read` reads new lines from a byte offset). Input goes to the same PTY: messages are pasted like the queue's, menu choices are key presses, Stop is Esc. |
+| `chat.ts` | Chat view of a Claude tab, loaded when first shown. Renders the transcript that `chat.rs` reads (`chat_source` finds the session from `~/.claude/sessions/<pid>.json`, `chat_read` reads new lines from a byte offset). Input goes to the same PTY: messages are pasted like the queue's, menu choices are key presses, Stop is Esc. Also: ⌘F with the CSS Highlight API, Quote, the context ring and Export (Markdown via `chat_read`, PDF via `print_page` and print styles). |
+| `usage.rs` | Plan usage and context fill without tokens: Claude is started with `--settings` whose status line is a tiny script that saves its JSON input (`usage.json` for the plan windows, `ctx/<session>.json` per session). Skipped when you have your own status line. |
 | `selftest.ts` | Developer builds only: started with `FAWN_SELFTEST=/tmp/<new folder>` (use a separate identifier, e.g. `npx tauri dev --config '{"identifier":"dev.kaan4.fawn.selftest"}'`), it drives the chat view against a real Claude (trust menu, delivery and reply times, quick messages, view switching, Claude not running) and writes `/tmp/fawn-selftest.json`. Not in release builds. |
 | `complete.ts` | `/` and `@` completion in the chat's message box: commands from `commands.rs` (`claude_commands`) plus Claude's own, files from `list_files`. Unit tested. |
 | `codeblock.ts` | Code blocks in chat replies: lezer highlighting with the preview's language parsers, and a Copy button. |
 | `tableview.ts` | CSV/TSV and Excel (ExcelJS browser build) as read-only tables; Edit as Spreadsheet opens `grid.ts`. |
 | `pdfview.ts` | PDF pages drawn with pdf.js (worker bundled, no eval, no wasm), drawn near the viewport and freed when far away. |
 | `txtlook.ts` | Reading view for `.txt` in the editor: line decorations for titles, lists, quotes, rules and space-aligned lines. Unit tested. |
-| `todos.ts` | To-dos panel; reads and writes the Fawn list in Apple Reminders through `reminders.rs` (fixed JXA script, arguments validated, never spliced). |
+| `projecticons.ts` | Small original project marks (16px strokes) and the default mark from a project's name. |
 | `promptlib.ts` | Pure helpers for prompts and note tasks. Unit tested. |
 | `datapanel.ts` | The optional SQL panel, loaded only when opened. |
 | `phonelib.ts` | Pure helpers for phone control (spotting an agent's permission question). Unit tested. |
@@ -75,8 +76,7 @@ Terminal output goes through a Tauri `Channel<String>`. The reader thread decode
 | Skip-permission choice per agent | `localStorage` keys `fawn.yolo.claude`, `fawn.yolo.codex` |
 | Database passwords (data panel) | macOS Keychain, service `Fawn: <project folder>`; connections only keep the item name |
 | Prompt library | `~/Library/Application Support/dev.kaan4.fawn/state/prompts.json` (Markdown text) |
-| Project notes | `~/Library/Application Support/dev.kaan4.fawn/notes/` (optionally mirrored to Apple Notes via `notes.rs`) |
-| To-dos | Apple Reminders, list "Fawn" (Fawn keeps no copy) |
+| Plan usage and context fill | `~/Library/Application Support/dev.kaan4.fawn/usage/` (`statusline.sh`, `claude-settings.json`, `usage.json`, `ctx/`; context files older than 3 days are removed) |
 | Finished queue tasks | `tasks.jsonl` and `tasks.csv` in the data folder (`tasklog.rs`) |
 | Terminal scrollback for session restore | `~/Library/Application Support/dev.kaan4.fawn/state/scrollback.json` |
 | Backups made before saving an edited file | `~/Library/Application Support/dev.kaan4.fawn/backups/` |

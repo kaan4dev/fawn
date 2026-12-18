@@ -460,6 +460,55 @@ async function shotScene(tabs: Tabs, dir: string, note: (w: string, e?: Record<s
     if (cmd === "palette") window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true }));
     if (cmd === "close") (await import("./palette")).close();
     if (cmd === "click") (document.querySelector(rest.join(" ")) as HTMLElement | null)?.click();
+    if (cmd === "pastelong" && t?.chat) {
+      const input = t.chat.el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+      const text = Array.from({ length: 240 }, (_, i) => `2026-12-18 17:${String(i % 60).padStart(2, "0")} INFO etl.run step ${i}: ok`).join("\n");
+      const dt = { getData: (k: string) => (k === "text/plain" ? text : ""), items: [] };
+      input.focus();
+      // WebKit drops clipboardData given to a made-up event: hang it on the event instead.
+      const ev = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "clipboardData", { value: dt });
+      input.dispatchEvent(ev);
+      input.value = "Bu logda hata var mı?";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (cmd === "usage") {
+      const u = await invoke("claude_usage").catch((e) => String(e));
+      await invoke("selftest_report", { text: JSON.stringify({ u, cls: document.getElementById("usage")?.className, h: document.getElementById("usage")?.getBoundingClientRect().height }) });
+    }
+    if (cmd === "find" && t?.chat) {
+      const input = t.chat.el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", metaKey: true, bubbles: true, cancelable: true }));
+      const f = t.chat.el.querySelector<HTMLInputElement>(".chat-find-input")!;
+      f.value = rest.join(" ");
+      f.dispatchEvent(new Event("input"));
+      await invoke("selftest_report", { text: JSON.stringify({ open: !t.chat.el.querySelector(".chat-find")!.classList.contains("hidden"), count: t.chat.el.querySelector(".chat-find-count")?.textContent, hl: CSS.highlights?.has("chat-find") }) });
+    }
+    // "select <text>": select its first appearance in the chat, as if with the mouse
+    if (cmd === "select" && t?.chat) {
+      const q = rest.join(" "), feed = t.chat.el.querySelector(".chat-feed")!;
+      const walk = document.createTreeWalker(feed, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const i = (n.textContent ?? "").indexOf(q);
+        if (i < 0) continue;
+        const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + q.length);
+        getSelection()!.removeAllRanges(); getSelection()!.addRange(r);
+        break;
+      }
+      feed.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }
+    if (cmd === "pdf" && t?.chat) void t.chat.exportPdf().catch((e) => invoke("selftest_report", { text: "pdf error: " + String(e) }));
+    // "held": why a waiting message is still waiting (Claude's status, menu, panel, the screen's foot)
+    if (cmd === "held" && t?.chat) {
+      const c = t.chat as unknown as { working(): boolean; claudeStatus: string | null; host: { menu(): unknown; panel(): unknown; rows(n?: number): string[] } };
+      await invoke("selftest_report", { text: JSON.stringify({ at: Math.round(performance.now()), working: c.working(), status: c.claudeStatus, menu: c.host.menu(), panel: c.host.panel(), held: t.chat.el.querySelectorAll(".chat-user.held").length, rows: c.host.rows(10) }) });
+    }
+    if (cmd === "savecmd") tabs.saveCommand(rest.join(" "), tabs.activeWs);
+    if (cmd === "chatstate" && t?.chat) {
+      const q = (s: string) => t.chat!.el.querySelector<HTMLElement>(s);
+      await invoke("selftest_report", { text: JSON.stringify({ send: q(".chat-send")?.className, sendTitle: q(".chat-send")?.title, ctx: q(".chat-ctx")?.className, ctxTitle: q(".chat-ctx")?.title, quote: q(".chat-quote")?.className, chips: [...t.chat.el.querySelectorAll(".paste-chip")].map((c) => c.textContent) }) });
+    }
     if (cmd === "probe") {
       const pick = (q: string) => { const e = document.querySelector(q); return e ? getComputedStyle(e).fontFamily : "(none)"; };
       await invoke("selftest_report", { text: JSON.stringify({ font: document.documentElement.dataset.font ?? "", root: getComputedStyle(document.documentElement).fontFamily, sans: getComputedStyle(document.documentElement).getPropertyValue("--sans"), body: pick("body"), tab: pick("#tabstrip .tname"), term: pick(".term-row .tname"), chat: pick(".chat-md") }, null, 1) });
