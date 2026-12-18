@@ -70,6 +70,17 @@ pub fn claude_session_id(pid: i32) -> Option<String> {
     valid_id(id).then(|| id.to_string())
 }
 
+/// What the Claude running as `pid` says it is doing: "busy", "idle", "shell" (a shell command of
+/// its own is running in the background)… None when it does not record it.
+#[tauri::command]
+pub fn claude_status(pid: i32) -> Option<String> {
+    if pid <= 0 { return None; }
+    let home = dirs::home_dir()?;
+    let m: Value = serde_json::from_str(&std::fs::read_to_string(home.join(format!(".claude/sessions/{pid}.json"))).ok()?).ok()?;
+    let s = m.get("status")?.as_str()?;
+    (s.len() < 24 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).then(|| s.to_string())
+}
+
 #[tauri::command]
 pub async fn chat_source(pid: Option<i32>, cwd: String) -> Option<ChatSource> {
     tauri::async_runtime::spawn_blocking(move || source(&dirs::home_dir()?, pid, &cwd)).await.ok().flatten()
@@ -297,6 +308,10 @@ pub fn simplify(v: &Value) -> Vec<Value> {
             }
         }
         Some("assistant") => {
+            // Which model answered: the chat shows it next to the message box.
+            if let Some(m) = v.get("message").and_then(|m| m.get("model")).and_then(Value::as_str).filter(|m| m.starts_with("claude")) {
+                out.push(json!({ "k": "model", "name": m }));
+            }
             let Some(Value::Array(parts)) = v.get("message").and_then(|m| m.get("content")) else { return out };
             for p in parts {
                 match p.get("type").and_then(Value::as_str) {
@@ -361,6 +376,8 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[1]["input"]["file_path"], "/a.py");
         assert!(items[1]["input"].get("old_string").is_none());
+        let m = json!({ "type": "assistant", "message": { "model": "claude-opus-5-5", "content": [{ "type": "text", "text": "hi" }] } });
+        assert_eq!(simplify(&m)[0]["name"], "claude-opus-5-5");
         let r = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "ok" }] },
             "toolUseResult": { "filePath": "/a.py", "structuredPatch": [{ "oldStart": 3, "newStart": 3, "lines": ["-x", "+y"] }] } });
         let items = simplify(&r);

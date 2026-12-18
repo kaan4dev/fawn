@@ -61,6 +61,8 @@ export interface Workspace {
   connections: Connection[];
   /** What is open in the preview's tabs (file paths, or panel keys like "notes:…"), oldest first. */
   open: string[];
+  /** The project's light (hue 0–359); null: derived from its name. */
+  hue: number | null;
 }
 
 export interface Connection {
@@ -121,6 +123,8 @@ export interface Tab {
   fgPid: number | null;
   /** The Claude conversation this terminal is in, so a restart resumes exactly this one. */
   session: string | null;
+  /** When Fawn last typed a command starting Claude or Codex here (performance.now()). */
+  agentStartedAt: number;
 }
 
 export interface Failure { cmd: string; status: number; cwd: string; output: string; at: number; ms: number }
@@ -148,7 +152,7 @@ export function outputSince(term: Terminal, fromLine: number, maxLines = 120, ma
 interface PtyInfo { id: number; cwd: string | null; fg: string | null; fg_path: string | null; fg_pid: number | null }
 
 interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | null; name?: string | null; queue?: Queue | null; schedule?: Scheduled[]; view?: "chat"; session?: string | null }
-interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[] }[] }
+interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[]; hue?: number | null }[] }
 
 const THEME = {
   // Transparent: the terminal sits on its sheet like everything else (Aurora).
@@ -384,6 +388,7 @@ export class Tabs {
         ws.commands = s.commands ?? [];
         ws.connections = s.connections ?? [];
         ws.open = (s.open ?? []).filter((k) => typeof k === "string").slice(-12);
+        ws.hue = typeof s.hue === "number" && s.hue >= 0 && s.hue < 360 ? Math.round(s.hue) : null;
         // Each Claude terminal resumes its own conversation. Without a saved one (older saves) only
         // the first continues the latest; the rest start new, so two never share one conversation.
         const resumed = new Set<string>();
@@ -441,7 +446,7 @@ export class Tabs {
   // ---------- projects ----------
 
   addWorkspace(name: string, root: string, switchTo = true): Workspace {
-    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [], open: [] };
+    const ws: Workspace = { id: this.nextWs++, name, root, mru: [], expanded: new Set(), pair: null, commands: [], connections: [], open: [], hue: null };
     this.workspaces.push(ws);
     if (!this.activeWs) this.activeWs = ws;
     if (switchTo) this.switchWs(ws);
@@ -451,6 +456,7 @@ export class Tabs {
   wsTabs(ws: Workspace = this.activeWs): Tab[] { return this.tabs.filter((t) => t.ws === ws); }
 
   switchWs(ws: Workspace) {
+    if (this.activeWs !== ws) this.onWsSwitch(ws);
     this.activeWs = ws;
     const t = ws.mru[0] ?? this.wsTabs(ws)[0];
     if (t) this.activate(t);
@@ -539,7 +545,7 @@ export class Tabs {
       key: this.nextKey++, ptyId: -1, ws, term, fit, search, serial, url: null, el,
       cwd: dir, fg: "", kind: "shell",
       launched: launch, lastOutput: 0, unseen: false, burstStart: 0, burstWall: 0, lastRun: null, asking: "", askFrom: "", queue: null, schedule: [],
-      previewPath: null, name: null, running: null, failed: null, view: "terminal", chat: null, fgPid: null, session: null,
+      previewPath: null, name: null, running: null, failed: null, view: "terminal", chat: null, fgPid: null, session: null, agentStartedAt: 0,
     };
     // zsh marks each command: "C;<command>" when it starts, "D;<exit status>" when it ends.
     term.parser.registerOscHandler(6973, (data) => { this.mark(tab, data); return true; });
@@ -588,6 +594,7 @@ export class Tabs {
     ws.mru.push(tab);
     if (launch && launch !== "shell") {
       // Typed into the shell (not exec'd) so the tab drops back to a prompt when the AI exits.
+      tab.agentStartedAt = performance.now();
       invoke("pty_write", { id: tab.ptyId, data: agentCommand(launch, mode) + "\r" });
     }
     if (launch === "claude" && localStorage.getItem("fawn.claudeView") === "chat") void this.setView(tab, "chat");
@@ -608,13 +615,21 @@ export class Tabs {
         running: () => t.kind === "claude",
         pid: () => (t.kind === "claude" ? t.fgPid : null),
         cwd: () => t.cwd,
+        root: () => t.ws.root,
         lastOutput: () => t.lastOutput,
         menu: () => screenMenu(this.screenRows(t, 40)),
         rows: (n = 14) => this.screenRows(t, n),
         panel: () => screenPanel(this.screenRows(t, 45)),
         send: (text) => this.sendPrompt(t, text),
         keys: (data) => { this.answered(t); void invoke("pty_write", { id: t.ptyId, data }); },
-        start: () => void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", t.session ? { session: t.session } : "continue") + "\r" }),
+        // Only into a shell prompt, and not again while a start typed a moment ago is still on its way
+        // (that second command would land in Claude's own message box).
+        start: () => {
+          if (performance.now() - t.agentStartedAt < 25000) return;
+          if (t.kind !== "shell") return; // something else is in front: never type into it
+          t.agentStartedAt = performance.now();
+          void invoke("pty_write", { id: t.ptyId, data: agentCommand("claude", t.session ? { session: t.session } : "continue") + "\r" });
+        },
         openFile: (path, line) => this.onFileLink(path.startsWith("~/") ? homeDir + path.slice(1) : path, line ?? 0),
         fileMenu: (path, add) => this.onFileMenu(path, add),
         home: () => homeDir,
@@ -940,6 +955,8 @@ export class Tabs {
       } else if (!q && t.askFrom === "screen") { t.asking = ""; t.askFrom = ""; }
     }
   }
+  /** Another project comes to the front (for its light and a short fade). */
+  onWsSwitch: (ws: Workspace) => void = () => {};
   /** An agent put a permission or choice menu on its screen. */
   onAsking: (t: Tab, question: string) => void = () => {};
   onLink: (url: string, external: boolean) => void = () => {};
@@ -1366,6 +1383,7 @@ export class Tabs {
           connections: ws.connections,
           // Panels tied to one terminal or one run do not survive a restart.
           open: ws.open.filter((k) => !/^(queue:|new-project:)/.test(k)),
+          hue: ws.hue,
         };
       }),
     };
@@ -1402,6 +1420,7 @@ export function isAppShortcut(e: KeyboardEvent): boolean {
   if (e.metaKey && ["=", "+", "-", "0", ","].includes(e.key)) return true; // zoom, settings
   if (e.metaKey && e.shiftKey && ["c", "n", "m", "f", "g", "l", "e", "h"].includes(e.key.toLowerCase())) return true; // raw copy, notes, wide, search, git, queue, to-dos, replace
   if (e.metaKey && e.key === ";") return true; // prompt library
+  if (e.metaKey && !e.shiftKey && e.key === ".") return true; // focus mode
   if (e.metaKey && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return true; // preview tabs
   // ⌘F belongs to the terminal only while a terminal has focus (the preview has its own search).
   if (e.metaKey && e.key.toLowerCase() === "f") return !!(e.target as HTMLElement | null)?.closest?.(".term");

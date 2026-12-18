@@ -116,15 +116,37 @@ function render() {
 }
 
 // ---------- left: projects ----------
-/** A steady colour per project name, for its initial. */
-function projectHue(name: string): number {
+/** A project's colour: the one chosen for it, or a steady one from its name. Its initial and the window's light use it. */
+function projectHue(w: Workspace | string): number {
+  if (typeof w !== "string" && w.hue !== null) return w.hue;
+  // From the name: one of the chosen lights, so a derived colour is never a muddy one.
   let h = 0;
-  for (const c of name) h = (h * 31 + c.codePointAt(0)!) % 360;
-  return h;
+  for (const c of typeof w === "string" ? w : w.name) h = (h * 31 + c.codePointAt(0)!) >>> 0;
+  return LIGHTS[h % LIGHTS.length][1];
+}
+const LIGHTS: [string, number][] = [["Teal", 170], ["Green", 140], ["Blue", 212], ["Indigo", 238], ["Violet", 265], ["Rose", 335], ["Red", 4], ["Amber", 34]];
+function lightItems(w: Workspace) {
+  return [
+    { text: "From the Name", checked: w.hue === null, action: () => setLight(w, null) },
+    null,
+    ...LIGHTS.map(([n, h]) => ({ text: n, checked: w.hue === h, action: () => setLight(w, h) })),
+  ];
+}
+function setLight(w: Workspace, hue: number | null) {
+  w.hue = hue;
+  lastProjSig = "";
+  tabs.save();
+  render();
+  applyLight();
+}
+/** The window's ambient light follows the project in front. */
+function applyLight() {
+  const ws = tabs.activeWs;
+  if (ws) document.documentElement.style.setProperty("--proj-hue", String(projectHue(ws)));
 }
 
 function renderProjects() {
-  const sig = tabs.workspaces.map((w) => [w.id, w.name, w === tabs.activeWs, tabs.wsStatus(w), tabs.wsStatusTab(w)?.asking ?? ""].join(":")).join("|");
+  const sig = tabs.workspaces.map((w) => [w.id, w.name, w.hue, w === tabs.activeWs, tabs.wsStatus(w), tabs.wsStatusTab(w)?.asking ?? ""].join(":")).join("|");
   if (sig === lastProjSig) return;
   lastProjSig = sig;
   $("tabstrip").replaceChildren(...tabs.workspaces.map((w, i) => projectTab(w, i)));
@@ -141,7 +163,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
   el.innerHTML = `<span class="pav"></span><span class="tname"></span>${signal(current ? "" : tabs.wsStatus(w))}<button class="x" title="Close project">${icon("close", 12)}</button>`;
   const av = el.querySelector<HTMLElement>(".pav")!;
   av.textContent = (w.name.trim()[0] ?? "?").toLocaleUpperCase("tr");
-  av.style.setProperty("--hue", String(projectHue(w.name)));
+  av.style.setProperty("--hue", String(projectHue(w)));
   const name = el.querySelector<HTMLElement>(".tname")!;
   name.textContent = w.name;
 
@@ -165,6 +187,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       { text: "Review Changes", action: () => { tabs.switchWs(w); panels.review(w); } },
       null,
       { text: "Rename…", action: () => inlineEdit(name, (v) => tabs.renameWs(w, v)) },
+      { text: "Light Colour", items: lightItems(w) },
       { text: "Reveal in Finder", action: () => invoke("reveal_in_finder", { path: w.root }) },
       null,
       { text: "Close Project", action: () => closeProject(w) },
@@ -642,8 +665,35 @@ function renderViewSeg() {
   for (const b of viewSeg.querySelectorAll<HTMLElement>("button")) b.classList.toggle("on", b.dataset.view === (t?.view ?? "terminal"));
 }
 
+// The window's edge: amber while an agent waits for you, a short green when one finishes.
+let doneFlash = 0;
+function edgeGlow() {
+  const asking = tabs.tabs.some((t) => !!t.asking);
+  document.body.classList.toggle("edge-asking", asking);
+}
+function flashDone() {
+  document.body.classList.remove("edge-done");
+  void document.body.offsetWidth;
+  document.body.classList.add("edge-done");
+  clearTimeout(doneFlash);
+  doneFlash = window.setTimeout(() => document.body.classList.remove("edge-done"), 2600);
+}
+// Another project: its light, and a short fade of the middle.
+tabs.onWsSwitch = () => {
+  const m = $("terminals");
+  m.classList.remove("ws-fade"); void m.offsetWidth; m.classList.add("ws-fade");
+  requestAnimationFrame(applyLight);
+};
+// Focus mode (⌘.): only the conversation, centred.
+function toggleFocus() {
+  app.classList.toggle("focus-mode");
+  setTimeout(() => tabs.active?.fit.fit(), 220);
+}
+
 tabs.onChange = () => {
   render();
+  applyLight();
+  edgeGlow();
   renderViewSeg();
   renderPvTabs();
   panels.refresh();
@@ -1015,6 +1065,7 @@ addEventListener("keydown", (e) => {
     case "r": return void runPreviewFile();
     case "d": return void (e.shiftKey ? tabs.unsplit() : tabs.split());
     case "b": app.classList.toggle("no-side"); return void setTimeout(() => tabs.active?.fit.fit(), 0);
+    case ".": return toggleFocus();
     // ⌘K with text selected in the editor: Edit with Claude. Otherwise the command palette.
     case "k": return e.shiftKey ? tabs.active?.term.clear() : previewMod?.canInlineEdit() ? void previewMod.inlineEdit() : commandPalette();
     case "[": return e.shiftKey ? tabs.stepWs(-1) : tabs.step(-1);
@@ -1291,6 +1342,9 @@ function commands(): Cmd[] {
     { label: "Close Project", run: () => void closeProject(ws) },
     ...tabs.workspaces.map((w, i) => ({ label: `Switch to ${w.name}`, keys: i < 9 ? `⌘${i + 1}` : undefined, when: () => w !== ws, run: () => tabs.switchWs(w) })),
     { label: "Show or Hide Sidebar", keys: "⌘B", run: () => { app.classList.toggle("no-side"); setTimeout(() => tabs.layout(), 0); } },
+    { label: "Focus Mode", keys: "⌘.", also: "odak sadece sohbet zen", run: () => toggleFocus() },
+    ...LIGHTS.map(([n, h]) => ({ label: `Project Light: ${n}`, also: "renk ışık colour color tint", run: () => setLight(tabs.activeWs, h) })),
+    { label: "Project Light: From the Name", also: "renk ışık colour color", run: () => setLight(tabs.activeWs, null) },
     { label: "Preview: Use the Whole Window", keys: "⌘⇧M", run: () => toggleWide() },
     { label: "Close Preview", keys: "Esc", run: () => closePreview() },
     { label: "Bigger Text", keys: "⌘+", run: () => zoom(1) },
@@ -1502,6 +1556,7 @@ function tell(t: Tab, what: string, detail: string, phone = detail) {
   if (settings.phoneNotify && settings.phone) void invoke("send_imessage", { to: settings.phone, text: `Fawn: ${what} in ${t.ws.name}.${phone}` }).catch(() => {});
 }
 tabs.onFinished = (t, files, reply) => {
+  if (t.askFrom !== "reply") flashDone();
   const names = files.slice(0, 3).map((f) => f.split("/").pop()).join(", ");
   const changed = files.length ? ` Changed ${files.length} file${files.length === 1 ? "" : "s"}.` : "";
   if (t.askFrom === "reply") return tell(t, `${tabs.title(t)} is asking you`, ` ${t.asking}`, " It is waiting for your answer.");
@@ -1608,7 +1663,7 @@ listen<RemoteAsk>("remote-request", ({ payload: { id, action, body, deadline } }
     return reply(200, {
       active: tabs.workspaces.indexOf(tabs.activeWs),
       projects: tabs.workspaces.map((w) => ({
-        name: w.name, path: pretty(w.root), commands: w.commands,
+        name: w.name, path: pretty(w.root), commands: w.commands, hue: projectHue(w),
         terminals: tabs.wsTabs(w).map((t) => ({
           key: t.key, title: tabs.title(t), kind: tabs.effectiveKind(t), cwd: pretty(t.cwd), status: phoneStatus(t),
           queue: t.queue?.items.length ? `${Math.min(t.queue.done, t.queue.items.length)}/${t.queue.items.length}` : "",

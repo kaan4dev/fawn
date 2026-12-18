@@ -94,6 +94,8 @@ const AUDIO = /\.(mp3|wav|m4a|aac|flac|ogg|oga|opus|aiff?|caf)$/i;
 const PDF = /\.pdf$/i;
 const MD = /\.(md|markdown|mdx)$/i;
 const CSV = /\.(csv|tsv)$/i;
+/** Files that open as a table to read; the spreadsheet editor is their second view. */
+const TABLE = /\.(csv|tsv|xlsx|xlsm)$/i;
 
 
 /** The file card above the preview: a tile with the file's kind, and the folder it is in. */
@@ -487,7 +489,7 @@ export class Preview {
     this.actionBtns.forEach((b) => b.classList.remove("hidden"));
     this.onHead(path);
     // Segments: File (or Rendered/Source for Markdown) and Changes when git sees an edit.
-    const segs: [string, string][] = MD.test(name) ? [["default", "Rendered"], ["source", "Source"]] : CSV.test(name) ? [["default", "Table"], ["source", "Spreadsheet"]] : [["default", "File"]];
+    const segs: [string, string][] = MD.test(name) ? [["default", "Rendered"], ["source", "Source"]] : TABLE.test(name) ? [["default", "Table"], ["source", "Spreadsheet"]] : [["default", "File"]];
     if (changed) segs.push(["changes", "Changes"]);
     this.modeSeg.replaceChildren(...segs.map(([m, label]) => {
       const b = document.createElement("button");
@@ -518,6 +520,20 @@ export class Preview {
       const { rows, cols } = renderTable(this.body, data.content, /\.tsv$/i.test(name));
       const meta = document.getElementById("pv-meta");
       if (meta) meta.textContent += ` · ${rows} row${rows === 1 ? "" : "s"}, ${cols} column${cols === 1 ? "" : "s"}`;
+      return;
+    }
+    if (TABLE.test(name) && !CSV.test(name) && this.mode === "default") {
+      const buf = await invoke<ArrayBuffer>("read_bytes", { path }).catch(() => null);
+      if (my !== this.token) return;
+      this.reset();
+      if (!buf) return this.msg("This workbook could not be read.");
+      try {
+        const { renderWorkbook } = await import("./tableview");
+        const { rows, cols, sheets } = await renderWorkbook(this.body, buf);
+        if (my !== this.token) return;
+        const meta = document.getElementById("pv-meta");
+        if (meta) meta.textContent += ` · ${sheets} sheet${sheets === 1 ? "" : "s"}, ${rows} rows, ${cols} columns`;
+      } catch (e) { if (my === this.token) { this.reset(); this.msg(`This workbook could not be opened: ${e}`); } }
       return;
     }
     if (SHEET.test(name) || DOC.test(name)) {

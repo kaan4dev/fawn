@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.0
+
+- Each project has its own light: the glow behind the window takes the project's colour and shifts softly when you switch. Right-click a project, Light Colour (or ⌘K, Project Light) to choose it; by default it comes from the name.
+- The window's edge glows faint amber while an agent waits for you, and soft green for a moment when one finishes.
+- Focus mode (⌘.): the sidebar and preview step aside, the conversation stays in the middle.
+- Soft movement: a short fade when a project comes to the front, and new lines in the chat come in gently (none with Reduce Motion).
+- Helvetica Neue for the interface and Claude's replies, Menlo for code.
+- In the message box, / lists commands (the project's, yours, skills and Claude's own, with what they do) and @ finds a file of the project. ↑↓, Enter or Tab, Esc.
+- Model and Plan next to the message box: see which model answers, switch between Opus, Sonnet and Haiku, and turn Plan mode on or off without typing a command.
+- Code blocks in replies are coloured by language and have a Copy button that is always there.
+- Pictures you send show as small thumbnails instead of a long path.
+- Excel workbooks open as dark, readable tables with a tab per sheet and values as Excel formats them; Edit as Spreadsheet (in •••) opens the editor.
+- The chat knows when Claude is working from Claude's own record, so "working" no longer shows while it is idle, and the status is no longer shown twice.
+- Fixed: a message sent while Claude was just starting could carry the start command into the conversation.
+- Phone: the new look too, with the project's light, coloured initials and the same amber for "waiting for you".
+- Security: no known vulnerabilities in dependencies (serde_json updated; patched unzipper, glob and uuid pinned under exceljs).
+
 ## 0.18.0
 
 A new look, Aurora: softer and less crowded.

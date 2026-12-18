@@ -18,6 +18,7 @@ type Item =
   | { k: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { k: "result"; id: string; err: boolean; text: string; patch?: { old: number; new: number; lines: string[] }[]; created?: string[]; total?: number; file?: string }
   | { k: "queued"; text: string }
+  | { k: "model"; name: string }
   | { k: "end"; ms: number | null }
   | { k: "compact" };
 
@@ -30,6 +31,8 @@ export interface ChatHost {
   /** Claude's process id, to find its session. */
   pid(): number | null;
   cwd(): string;
+  /** The project's folder (commands and files for completion). */
+  root(): string;
   /** Last terminal output, performance.now() time: Claude redraws its spinner while it works. */
   lastOutput(): number;
   menu(): ScreenMenu | null;
@@ -88,6 +91,9 @@ export class ChatView {
   private live = el("div", "chat-live");
   private input = el("textarea", "chat-input");
   private stopBtn = el("button", "chat-stop");
+  private modelBtn = el("button", "chat-pill");
+  private planBtn = el("button", "chat-pill");
+  private model = "";
   private state = el("span", "chat-state");
   private src: Source | null = null;
   private offset = 0;
@@ -126,9 +132,17 @@ export class ChatView {
     sendBtn.innerHTML = icon("up", 14);
     sendBtn.title = "Send (Enter). Shift-Enter for a new line.";
     sendBtn.addEventListener("click", () => this.submit());
+    // Model and Plan mode, without typing a command.
+    this.modelBtn.title = "Model Claude uses here";
+    this.modelBtn.addEventListener("click", (e) => { e.stopPropagation(); this.modelMenu(); });
+    this.planBtn.textContent = "Plan";
+    this.planBtn.title = "Plan mode: Claude plans first and asks before changing anything (Shift-Tab in the terminal)";
+    this.planBtn.addEventListener("click", () => void this.togglePlan());
     const bar = el("div", "chat-bar");
-    bar.append(this.state, this.stopBtn, sendBtn);
+    bar.append(this.state, this.modelBtn, this.planBtn, this.stopBtn, sendBtn);
     composer.append(this.input, bar);
+    // "/" commands and "@" files, loaded with the chat (small, no dependencies beyond invoke).
+    void import("./complete").then(({ Completer }) => { const c = new Completer(this.input, () => this.host.root()); composer.prepend(c.el); });
     this.el.append(this.scroller, composer);
     this.el.addEventListener("click", (e) => {
       const r = (e.target as HTMLElement).closest<HTMLElement>(".chat-reveal");
@@ -308,6 +322,55 @@ export class ChatView {
     this.state.textContent = "Edit your message and press Enter.";
   }
 
+  private drawModel() {
+    const m = this.model.match(/claude-(\w+)-(\d+)-(\d+)/);
+    this.modelBtn.textContent = m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : "Model";
+  }
+
+  /** Plan mode is on when Claude's status line says so. */
+  private planOn(): boolean { return this.host.rows(6).some((l) => /plan mode on/i.test(l)); }
+
+  private idleForCommand(): boolean {
+    if (!this.host.running()) { this.state.textContent = "Claude is not running."; return false; }
+    if (this.working() || this.host.menu()) { this.state.textContent = "Wait until Claude is free, then switch."; return false; }
+    return true;
+  }
+
+  private modelMenu() {
+    if (!this.idleForCommand()) return;
+    const box = el("div", "chat-complete chat-model-menu");
+    const close = () => { box.remove(); removeEventListener("mousedown", away, true); };
+    const away = (e: MouseEvent) => { if (!box.contains(e.target as Node)) close(); };
+    for (const [name, arg, what] of [["Opus", "opus", "Most capable"], ["Sonnet", "sonnet", "Fast and capable"], ["Haiku", "haiku", "Fastest, for small tasks"], ["Default", "default", "The model your plan suggests"]]) {
+      const row = el("div", "cc-row");
+      row.append(el("span", "cc-label", name), el("span", "cc-detail", what));
+      row.addEventListener("click", () => {
+        close();
+        // Typed, not pasted, so Claude reads it as its /model command.
+        this.host.keys(`/model ${arg}`);
+        setTimeout(() => this.host.keys("\r"), 120);
+        this.state.textContent = `Switching to ${name}…`;
+        setTimeout(() => { if (this.state.textContent?.startsWith("Switching")) this.state.textContent = ""; }, 4000);
+        this.fastUntil = performance.now() + 6000;
+      });
+      box.append(row);
+    }
+    this.modelBtn.parentElement!.parentElement!.append(box);
+    addEventListener("mousedown", away, true);
+  }
+
+  /** Shift-Tab moves Claude through its modes; stop when plan mode is on (or off). */
+  private async togglePlan() {
+    if (!this.idleForCommand()) return;
+    const want = !this.planOn();
+    for (let i = 0; i < 5 && this.planOn() !== want; i++) {
+      this.host.keys("\x1b[Z");
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    this.planBtn.classList.toggle("on", this.planOn());
+    if (this.planOn() !== want) this.state.textContent = "Plan mode did not change. Use Shift-Tab in the terminal.";
+  }
+
   /** Answer a menu in your own words: go to its "Type something" option, type, press Enter. */
   private async answerFree(m: ScreenMenu, index: number, text: string) {
     const keys = menuKeys(m, index).slice(0, -1);
@@ -337,6 +400,7 @@ export class ChatView {
     const wrap = el("div", "chat-user-wrap");
     wrap.append(b, note);
     this.feed.querySelector(".chat-empty")?.remove();
+    wrap.classList.add("enter");
     this.feed.append(wrap);
     const p: Pending = { text, key: keyOf(text), el: wrap, note, sent: 0, done: false, queued: false, now: false };
     this.pending.push(p);
@@ -436,8 +500,13 @@ export class ChatView {
     this.input.style.height = Math.min(this.input.scrollHeight, 220) + "px";
   }
 
+  /** Claude's own word on whether it is working (its session record), read each tick. */
+  private claudeStatus: string | null = null;
+
   private working(): boolean {
     if (!this.host.running() || this.host.menu() || this.host.panel()) return false;
+    if (this.claudeStatus === "busy") return true;
+    if (this.claudeStatus) return false;
     return !!spinnerText(this.host.rows()) || performance.now() - this.host.lastOutput() < 1500;
   }
 
@@ -453,6 +522,8 @@ export class ChatView {
     if (now) clearTimeout(this.timer);
     if (!document.hidden && !this.reading) {
       this.reading = true;
+      const pid = this.host.running() ? this.host.pid() : null;
+      this.claudeStatus = pid ? await invoke<string | null>("claude_status", { pid }).catch(() => null) : null;
       try { await this.read(); } catch { /* the next tick tries again */ }
       this.reading = false;
       this.drawLive();
@@ -473,8 +544,11 @@ export class ChatView {
     if (chunk.reset) { this.offset = 0; this.last = null; this.clear(); return this.read(); }
     if (chunk.last) this.last = chunk.last;
     if (this.offset === 0 && chunk.partial) this.feed.append(el("div", "chat-note", "Earlier messages are in the terminal history."));
+    const animate = this.offset > 0, before = this.feed.childElementCount;
     this.offset = chunk.next;
     for (const it of chunk.items) await this.add(it);
+    // New lines arriving while you watch come in softly; a first load does not.
+    if (animate) for (const n of [...this.feed.children].slice(before)) n.classList.add("enter");
     if (chunk.items.length) this.stick(stick);
   }
 
@@ -497,6 +571,7 @@ export class ChatView {
     if (it.k !== "tool" || !QUIET.has(it.name)) if (it.k !== "result") this.group = null;
     switch (it.k) {
       case "queued": this.settle(it.text, true); break;
+      case "model": this.model = it.name; this.drawModel(); break;
       case "user": {
         this.settle(it.text, false);
         const b = el("div", "chat-user");
@@ -517,6 +592,7 @@ export class ChatView {
         d.innerHTML = await safeHtml(await marked.parse(it.text));
         neuterLinks(d, (url) => this.host.openUrl(url));
         void this.linkPaths(d);
+        if (d.querySelector("pre")) void import("./codeblock").then((m) => m.dressCodeBlocks(d, (t) => void navigator.clipboard.writeText(t)));
         this.feed.append(d);
         break;
       }
@@ -560,12 +636,28 @@ export class ChatView {
         const t = f.node as Text;
         const after = t.splitText(f.start!);
         after.splitText(f.raw.length);
-        const span = el("span", "chat-link chat-path", f.raw);
+        const image = /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i.test(f.raw) && !!root.closest(".chat-user, .chat-user-wrap");
+        const span = el("span", "chat-link chat-path" + (image ? " chat-imgname" : ""), image ? f.raw.split("/").pop()! : f.raw);
         span.dataset.path = f.raw;
+        if (image) void this.thumb(root, this.abs(f.raw));
         span.title = `${this.abs(f.raw)}\nClick to preview · right-click for Reveal in Finder`;
         after.replaceWith(span);
       }
     });
+  }
+
+  /** A small picture under your message for an image it names (read here, shown as a blob, never as a file URL). */
+  private async thumb(bubble: HTMLElement, path: string) {
+    const buf = await invoke<ArrayBuffer>("read_bytes", { path }).catch(() => null);
+    if (!buf || buf.byteLength > 25 << 20) return;
+    let strip = bubble.querySelector<HTMLElement>(".chat-thumbs");
+    if (!strip) { strip = el("div", "chat-thumbs"); bubble.append(strip); }
+    const img = el("img", "chat-thumb");
+    const ext = path.split(".").pop()!.toLowerCase();
+    img.src = URL.createObjectURL(new Blob([buf], { type: ext === "jpg" ? "image/jpeg" : `image/${ext}` }));
+    img.title = path;
+    img.dataset.path = path;
+    strip.append(img);
   }
 
   private card(iconName: string, verb: string, subject: string, path = ""): { card: HTMLElement; head: HTMLElement; stat: HTMLElement } {
@@ -731,12 +823,15 @@ export class ChatView {
     if (this.rewinding && !menu && !this.host.rows(45).some((l) => /restore the code and\/or conversation/i.test(l))) void this.afterRewind();
     const panel = this.host.running() && !menu ? this.host.panel() : null;
     const working = this.working();
+    this.planBtn.classList.toggle("on", this.host.running() && this.planOn());
+    this.modelBtn.classList.toggle("hidden", !this.model);
     const spin = working ? spinnerText(this.host.rows()) : "";
     if (working) this.fastUntil = Math.max(this.fastUntil, performance.now() + 3000);
     this.stopBtn.classList.toggle("on", working || !!menu);
     this.state.className = "chat-state" + (menu ? " asking" : working ? " busy" : "");
     if (!this.state.textContent?.startsWith("Answer") || !menu)
-      this.state.textContent = menu ? "Waiting for you" : working ? (spin || "Working") : this.host.running() ? "" : "Claude is not running";
+      // While Claude works, the line in the conversation says so; the box does not repeat it.
+      this.state.textContent = menu ? "Waiting for you" : working ? "" : this.host.running() ? "" : "Claude is not running";
     const sig = menu ? JSON.stringify(menu) : panel ? "panel:" + panel.lines.join("\n") : working ? "busy:" + spin : "";
     if (sig === this.menuSig) return;
     const wasBottom = this.atBottom();

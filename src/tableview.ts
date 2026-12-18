@@ -20,7 +20,51 @@ export function cellNumber(s: string): number | null {
 }
 
 export function renderTable(host: HTMLElement, text: string, tsv: boolean): { rows: number; cols: number } {
-  const rows = parseCsv(text, tsv ? "\t" : text.split("\n", 1)[0].split(";").length > text.split("\n", 1)[0].split(",").length ? ";" : ",");
+  const first = text.split("\n", 1)[0];
+  return renderRows(host, parseCsv(text, tsv ? "\t" : first.split(";").length > first.split(",").length ? ";" : ","));
+}
+
+/**
+ * An Excel workbook as tables, one per sheet (tabs on top when there are several). Values are
+ * shown as Excel formats them (cell.text). Read with ExcelJS's browser build, loaded on demand.
+ */
+export async function renderWorkbook(host: HTMLElement, data: ArrayBuffer): Promise<{ rows: number; cols: number; sheets: number }> {
+  const ExcelJS = (await import("exceljs")).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(data);
+  const sheets = wb.worksheets.filter((w) => w.state !== "hidden" && w.state !== "veryHidden");
+  const rowsOf = (ws: (typeof sheets)[number]) => {
+    const out: string[][] = [];
+    const last = Math.min(ws.actualRowCount ? ws.rowCount : 0, MAX_ROWS + 1);
+    const cols = Math.min(ws.columnCount, 60);
+    for (let r = 1; r <= last; r++) {
+      const row = ws.getRow(r), cells: string[] = [];
+      for (let c = 1; c <= cols; c++) { let t = ""; try { t = row.getCell(c).text ?? ""; } catch { t = ""; } cells.push(String(t)); }
+      out.push(cells);
+    }
+    return out;
+  };
+  const area = document.createElement("div");
+  area.className = "tview-book";
+  let stats = { rows: 0, cols: 0 };
+  const show = (i: number) => {
+    area.replaceChildren();
+    stats = renderRows(area, rowsOf(sheets[i]));
+    tabs?.querySelectorAll("button").forEach((b, k) => b.classList.toggle("on", k === i));
+  };
+  let tabs: HTMLElement | null = null;
+  if (sheets.length > 1) {
+    tabs = document.createElement("div");
+    tabs.className = "tview-sheets";
+    sheets.forEach((ws, i) => { const b = document.createElement("button"); b.textContent = ws.name; b.onclick = () => show(i); tabs!.append(b); });
+    host.append(tabs);
+  }
+  host.append(area);
+  if (sheets.length) show(0);
+  return { ...stats, sheets: sheets.length };
+}
+
+export function renderRows(host: HTMLElement, rows: string[][]): { rows: number; cols: number } {
   const head = rows[0] ?? [];
   const body = rows.slice(1).filter((r) => r.some((c) => c.trim()));
   const cols = Math.max(head.length, ...body.slice(0, 200).map((r) => r.length));

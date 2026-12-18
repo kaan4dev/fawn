@@ -1021,6 +1021,16 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
    Aurora: soft ambient light behind floating, rounded sheets.
    Colours: night base, teal and violet light; amber still means "waiting for you".
    ===================================================================== */
+/* type: Helvetica Neue for the interface and Claude's replies, Menlo for code (chosen 2026-12-18).
+   Other sets stay selectable with html[data-font]. */
+:root { --sans: "Helvetica Neue", Helvetica, -apple-system, sans-serif; --reply: "Helvetica Neue", Helvetica, -apple-system, sans-serif; --mono: Menlo, ui-monospace, monospace; }
+html[data-font="default"] { --sans: -apple-system, "SF Pro Text", sans-serif; --reply: "New York", ui-serif, Georgia, serif; --mono: "SF Mono", ui-monospace, Menlo, monospace; }
+html[data-font="rounded"] { --sans: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; --reply: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; }
+html[data-font="avenir"] { --sans: "Avenir Next", -apple-system, sans-serif; --reply: Charter, Georgia, serif; --mono: Menlo, monospace; }
+html[data-font="editorial"] { --sans: "New York", ui-serif, Georgia, serif; --reply: "New York", ui-serif, Georgia, serif; }
+html[data-font="helvetica"] { --sans: "Helvetica Neue", Helvetica, sans-serif; --reply: "Helvetica Neue", Helvetica, sans-serif; --mono: Menlo, monospace; }
+html[data-font="optima"] { --sans: Optima, -apple-system, sans-serif; --reply: Georgia, serif; --mono: Monaco, monospace; }
+html[data-font] body { font-family: var(--sans); }
 :root {
   --ink: #141827;          /* sheet surface: terminal, chat, editor */
   --panel: #141827;
@@ -1037,12 +1047,33 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
   --sheet-r: 16px;
 }
 html { background: #0d0f17; }
+/* The light follows the project in front (--proj-hue, set by main.ts); its partner sits 95° along. */
+@property --proj-hue { syntax: "<number>"; inherits: true; initial-value: 170; }
+html { --proj-hue: 170; transition: --proj-hue 0.9s ease; }
 body {
   background:
-    radial-gradient(60% 55% at 6% 0%, rgba(31, 143, 122, 0.40), transparent 70%),
-    radial-gradient(55% 60% at 100% 100%, rgba(91, 63, 168, 0.40), transparent 70%),
-    radial-gradient(40% 40% at 55% 45%, rgba(27, 79, 143, 0.20), transparent 70%),
+    radial-gradient(60% 55% at 6% 0%, hsl(var(--proj-hue) 64% 34% / 0.42), transparent 70%),
+    radial-gradient(55% 60% at 100% 100%, hsl(calc(var(--proj-hue) + 95) 46% 40% / 0.40), transparent 70%),
+    radial-gradient(40% 40% at 55% 45%, hsl(calc(var(--proj-hue) + 40) 60% 34% / 0.18), transparent 70%),
     #0d0f17;
+}
+/* The window's edge: amber while an agent waits for you; a short green when one finishes. */
+body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50; border-radius: 12px; opacity: 0; transition: opacity 0.6s ease; }
+body.edge-asking::after { opacity: 1; box-shadow: inset 0 0 0 1px rgba(245, 185, 74, 0.45), inset 0 0 42px rgba(245, 185, 74, 0.16); }
+body.edge-done:not(.edge-asking)::after { box-shadow: inset 0 0 0 1px rgba(141, 184, 124, 0.45), inset 0 0 42px rgba(141, 184, 124, 0.16); animation: edge-flash 2.6s ease forwards; }
+@keyframes edge-flash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+/* Focus mode (⌘.): only the conversation. */
+#app { transition: grid-template-columns 0.22s ease; }
+#app.focus-mode { grid-template-columns: 0 1fr 0 0 !important; column-gap: 0; }
+#app.focus-mode #sidebar, #app.focus-mode #panel, #app.focus-mode #splitter { visibility: hidden; }
+/* Soft movement: a project coming to the front, and new lines in the chat. */
+#terminals.ws-fade .term.active { animation: ws-in 0.24s ease; }
+@keyframes ws-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.chat-feed > .enter { animation: msg-in 0.28s ease; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  html { transition: none; } #app { transition: none; }
+  #terminals.ws-fade .term.active, .chat-feed > .enter, body.edge-done::after { animation: none; }
 }
 #app { gap: 8px; padding: 8px; }
 #sidebar, #terminals, #panel {
@@ -1108,7 +1139,7 @@ body {
   border-radius: 22px 22px 8px 22px; padding: 11px 17px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
   color: #f1f4fb;
 }
-.chat-md { font: 15px/1.72 "New York", ui-serif, Georgia, serif; color: #e2e6f0; }
+.chat-md { font: 15px/1.72 var(--reply); color: #e2e6f0; }
 .chat-md code, .chat-md pre { font-family: var(--mono); }
 .chat-md pre { background: rgba(6, 8, 16, 0.38); box-shadow: none; border-radius: 12px; }
 .chat-md h1, .chat-md h2, .chat-md h3 { font-family: "New York", ui-serif, serif; }
@@ -1195,3 +1226,41 @@ body {
 #sidebar #commands .cmd.add { opacity: 0; transition: opacity 0.15s; }
 #sidebar:hover #commands .cmd.add { opacity: 1; }
 .tview { width: 100%; }
+/* chat: pictures you sent, code blocks */
+.chat-thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chat-thumb { max-width: 180px; max-height: 120px; border-radius: 10px; object-fit: cover; cursor: pointer; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10); }
+.chat-imgname { font-family: var(--sans); font-size: 12px; padding: 1px 7px; border-radius: 999px; background: rgba(0, 0, 0, 0.22); text-decoration: none !important; }
+.chat-md pre.code-block { position: relative; padding: 14px 76px 14px 16px; font-size: 12.5px; line-height: 1.6; }
+.code-copy, .code-lang { position: absolute; top: 7px; font: 11px var(--sans); }
+.code-copy { right: 8px; padding: 2px 9px; border-radius: 7px; color: var(--muted); background: rgba(255, 255, 255, 0.07); opacity: 0.75; transition: opacity 0.15s; }
+.code-block:hover .code-copy { opacity: 1; }
+.code-copy:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+.code-lang { right: 64px; color: var(--faint); opacity: 0; transition: opacity 0.15s; }
+.code-block:hover .code-lang { opacity: 1; }
+.tok-keyword, .tok-operatorKeyword { color: #c3a2ff; }
+.tok-string, .tok-string2 { color: #a6e3bd; }
+.tok-number, .tok-bool, .tok-atom { color: #ffcf8a; }
+.tok-comment { color: #646b85; font-style: italic; }
+.tok-variableName.tok-definition, .tok-function, .tok-propertyName.tok-definition { color: #82c3ff; }
+.tok-typeName, .tok-className, .tok-namespace { color: #7fe0c4; }
+.tok-meta, .tok-annotation { color: #f2a3bd; }
+.tok-operator, .tok-punctuation { color: #8a91a8; }
+.tok-heading { color: var(--text); font-weight: 650; }
+.chat-working { display: flex; align-items: center; gap: 8px; }
+.chat-working::before { content: ""; width: 14px; height: 14px; border-radius: 5px; background: linear-gradient(135deg, var(--teal), var(--violet)); box-shadow: 0 0 12px rgba(127, 224, 196, 0.35); animation: chat-breathe 1.6s ease-in-out infinite; }
+.tview-sheets { display: flex; gap: 6px; padding: 10px 12px 6px; flex: none; overflow-x: auto; }
+.tview-sheets button { font-size: 11.5px; padding: 3px 11px; border-radius: 999px; color: var(--faint); background: rgba(255, 255, 255, 0.03); white-space: nowrap; }
+.tview-sheets button.on { color: var(--text); background: rgba(255, 255, 255, 0.09); }
+.tview-book { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-state:empty { display: none; }
+/* "/" and "@" completion above the message box */
+.chat-complete { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); max-height: 300px; overflow-y: auto; padding: 6px; border-radius: 14px; background: rgba(26, 31, 48, 0.98); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: 0 0 0 1px rgba(127, 224, 196, 0.14), 0 18px 48px rgba(0, 0, 0, 0.5); z-index: 5; }
+.cc-row { display: flex; align-items: baseline; gap: 12px; padding: 7px 10px; border-radius: 9px; color: var(--muted); cursor: pointer; }
+.cc-row.sel { background: rgba(127, 224, 196, 0.12); color: var(--text); }
+.cc-label { font: 500 13px var(--mono); color: var(--text); white-space: nowrap; }
+.cc-detail { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cc-row.sel .cc-detail { color: var(--muted); }
+.chat-pill { height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12px; color: var(--muted); background: rgba(255, 255, 255, 0.05); white-space: nowrap; }
+.chat-pill:hover { color: var(--text); background: rgba(255, 255, 255, 0.09); }
+.chat-pill.on { color: #0d1020; background: linear-gradient(135deg, var(--teal), var(--violet)); }
+.chat-model-menu { left: auto; right: 60px; width: 280px; }

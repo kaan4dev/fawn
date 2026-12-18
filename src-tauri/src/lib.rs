@@ -25,6 +25,7 @@ mod servers;
 mod venv;
 mod sessions;
 mod chat;
+mod commands;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
@@ -202,6 +203,8 @@ pub fn run() {
             sessions::agent_sessions,
             chat::chat_source,
             chat::claude_session_id,
+            chat::claude_status,
+            commands::claude_commands,
             selftest_dir,
             selftest_report,
             chat::chat_read,

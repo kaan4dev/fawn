@@ -459,10 +459,22 @@ async function shotScene(tabs: Tabs, dir: string, note: (w: string, e?: Record<s
     if (cmd === "open") tabs.onFileLink(rest.join(" "), 0);
     if (cmd === "palette") window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true }));
     if (cmd === "close") (await import("./palette")).close();
+    if (cmd === "click") (document.querySelector(rest.join(" ")) as HTMLElement | null)?.click();
+    if (cmd === "probe") {
+      const pick = (q: string) => { const e = document.querySelector(q); return e ? getComputedStyle(e).fontFamily : "(none)"; };
+      await invoke("selftest_report", { text: JSON.stringify({ font: document.documentElement.dataset.font ?? "", root: getComputedStyle(document.documentElement).fontFamily, sans: getComputedStyle(document.documentElement).getPropertyValue("--sans"), body: pick("body"), tab: pick("#tabstrip .tname"), term: pick(".term-row .tname"), chat: pick(".chat-md") }, null, 1) });
+    }
+    if (cmd === "font") { if (rest[0] === "default") delete document.documentElement.dataset.font; else document.documentElement.dataset.font = rest[0]; }
+    if (cmd === "say" && t?.chat) {
+      const input = t.chat.el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+      input.value = rest.join(" ");
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+    if (cmd === "type" && t?.chat) { const input = t.chat.el.querySelector<HTMLTextAreaElement>(".chat-input")!; input.focus(); input.value = rest.join(" "); input.dispatchEvent(new Event("input", { bubbles: true })); }
     // "key , meta" / "key l meta shift": a shortcut, as if typed
     if (cmd === "key") {
       const [k, ...mods] = rest;
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: /^[a-z]$/i.test(k) ? "Key" + k.toUpperCase() : k === "," ? "Comma" : k, metaKey: mods.includes("meta"), shiftKey: mods.includes("shift"), bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: /^[a-z]$/i.test(k) ? "Key" + k.toUpperCase() : /^[0-9]$/.test(k) ? "Digit" + k : k === "," ? "Comma" : k === "." ? "Period" : k, metaKey: mods.includes("meta"), shiftKey: mods.includes("shift"), bubbles: true }));
     }
   }
 }

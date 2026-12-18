@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Fawn">
-<meta name="theme-color" content="#17181b">
+<meta name="theme-color" content="#0d0f17">
 <title>Fawn</title>
 <style>
   /* Fawn, on the phone: the same graphite, the same single amber signal, iOS type. */
@@ -165,6 +165,51 @@
   .rdock { flex: none; display: none; padding: 8px 12px calc(var(--bottom) + 8px); border-top: 1px solid var(--hair); background: rgba(23,24,27,.96); }
   .rdock.on { display: block; }
   .rdock button { width: 100%; height: 44px; border-radius: 12px; background: var(--raise); font-weight: 600; font-size: 15px; }
+
+  /* ===== Aurora on the phone: the project's light behind glass, Helvetica, amber still means "waiting for you". ===== */
+  :root {
+    --ink:#0d0f17; --panel:rgba(26,31,48,.72); --raise:rgba(255,255,255,.07); --select:rgba(255,255,255,.08);
+    --text:#e3e7f0; --muted:#a2a9bd; --faint:#6a718a; --hair:rgba(190,205,255,.08);
+    --teal:#7fe0c4; --violet:#8d6cf0; --mono: Menlo, ui-monospace, monospace; --hue: 170;
+  }
+  html, body { font-family: "Helvetica Neue", Helvetica, -apple-system, system-ui, sans-serif; }
+  /* Each screen carries the light itself (screens slide over each other, so none may be see-through). */
+  .screen, body {
+    background:
+      radial-gradient(80% 45% at 0% 0%, hsl(var(--hue) 64% 34% / .45), transparent 70%),
+      radial-gradient(80% 50% at 100% 100%, hsl(calc(var(--hue) + 95) 46% 40% / .42), transparent 70%),
+      #0d0f17; }
+  .projects, .bar, .switch, .dock, .search { background: rgba(13,15,23,.55); border-color: var(--hair); }
+  .proj { height: 36px; padding: 0 12px 0 6px; border-radius: 12px; gap: 8px; }
+  .proj .pav { width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff;
+    background: linear-gradient(135deg, hsl(var(--h) 55% 52%), hsl(calc(var(--h) + 35) 50% 40%)); }
+  .proj.on { background: rgba(255,255,255,.09); }
+  h1 { font-weight: 700; letter-spacing: -.01em; }
+  .agent { border-radius: 16px; background: rgba(255,255,255,.06); box-shadow: none; }
+  .agent.claude { background: linear-gradient(135deg, rgba(127,224,196,.22), rgba(141,108,240,.22)); }
+  .list { background: var(--panel); border-radius: 18px; -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+  .row .glyph { border-radius: 10px; background: rgba(255,255,255,.06); color: var(--teal); }
+  .dot.ready { background: var(--signal); box-shadow: 0 0 10px rgba(245,185,74,.7); }
+  pre { color: #dfe4f0; font-size: 12.5px; line-height: 1.5; }
+  .switch button.on, .keys button { background: rgba(255,255,255,.08); }
+  .keys button { border-radius: 12px; }
+  .chips button { border-radius: 999px; box-shadow: none; background: rgba(255,255,255,.06); }
+  textarea { background: rgba(30,35,54,.86); border: 0; border-radius: 22px; box-shadow: 0 0 0 1px rgba(127,224,196,.16); padding: 11px 16px; font-family: inherit; }
+  textarea:focus { box-shadow: 0 0 0 1px rgba(127,224,196,.4); }
+  .send { background: linear-gradient(135deg, var(--teal), var(--violet)); color: #0d1020; box-shadow: 0 0 16px rgba(127,224,196,.35); }
+  .cam { background: rgba(255,255,255,.07); }
+  .ask { background: rgba(26,31,48,.92); border-radius: 20px; -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: 0 0 0 1px rgba(245,185,74,.38), 0 14px 40px rgba(0,0,0,.45); }
+  .ask .opts button { border-radius: 13px; background: rgba(255,255,255,.07); }
+  .ask .opts button:first-child { background: var(--signal); color: #1b1505; }
+  .sheet .card { background: rgba(22,26,40,.97); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); border-radius: 22px 22px 0 0; }
+  .sheet .actions button { border-radius: 14px; background: rgba(255,255,255,.08); }
+  .sheet .actions button.primary { background: linear-gradient(135deg, var(--teal), var(--violet)); color: #0d1020; }
+  .lock { background: transparent; }
+  .lock.on::before { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(90% 50% at 50% 0%, rgba(31,143,122,.45), transparent 70%), radial-gradient(90% 50% at 50% 100%, rgba(91,63,168,.42), transparent 70%), #0d0f17; }
+  .dots i.on { background: var(--teal); box-shadow: 0 0 10px rgba(127,224,196,.6); }
+  .pad button { background: rgba(255,255,255,.07); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .status { background: rgba(26,31,48,.95); border-radius: 999px; }
+  .search input { background: rgba(255,255,255,.07); border-radius: 12px; }
 </style>
 </head>
 <body>
@@ -174,7 +219,7 @@
     <h1 id="pname">Fawn</h1>
     <div class="path" id="ppath"></div>
     <div class="agents">
-      <button class="agent" data-agent="claude"><svg class="ic" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/></svg>Claude</button>
+      <button class="agent claude" data-agent="claude"><svg class="ic" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/></svg>Claude</button>
       <button class="agent" data-agent="codex"><svg class="ic" viewBox="0 0 16 16"><path d="M3 5l3 3-3 3"/><path d="M8 11.5h5"/></svg>Codex</button>
     </div>
     <div class="label">Terminals</div>
@@ -394,12 +439,16 @@
   function drawHome() {
     const nav = $("projects");
     nav.replaceChildren(...state.projects.map((p, i) => {
-      const b = el("button", "proj" + (i === project ? " on" : ""), p.name);
+      const b = el("button", "proj" + (i === project ? " on" : ""));
+      const av = el("span", "pav", (p.name.trim()[0] || "?").toLocaleUpperCase("tr"));
+      av.style.setProperty("--h", String(Number.isFinite(p.hue) ? p.hue : 170));
+      b.append(av, p.name);
       if (i !== project && p.terminals.some((t) => t.status === "ready")) b.appendChild(el("span", "sig"));
       b.onclick = () => { project = i; projectPath = p.path; localStorage.setItem("fawn-project-path", p.path); drawHome(); };
       return b;
     }));
     const p = state.projects[project];
+    if (p && Number.isFinite(p.hue)) document.documentElement.style.setProperty("--hue", String(p.hue));
     if (!p) { $("pname").textContent = "Fawn"; $("ppath").textContent = ""; $("terms").replaceChildren(el("div", "empty", "No projects are open in Fawn.")); return; }
     $("pname").textContent = p.name;
     $("ppath").textContent = p.path;
