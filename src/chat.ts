@@ -71,7 +71,7 @@ export function spinnerText(rows: string[]): string {
   return "";
 }
 
-const PLACEHOLDER = "Message Claude…  / for commands, paste images or drop files";
+const PLACEHOLDER = "Message Claude";
 const keyOf = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 48);
 
 interface Pending { text: string; key: string; el: HTMLElement; note: HTMLElement; sent: number; done: boolean; queued: boolean; now: boolean }
@@ -111,6 +111,7 @@ export class ChatView {
     const composer = el("div", "chat-composer");
     this.input.rows = 1;
     this.input.placeholder = PLACEHOLDER;
+    this.input.title = "Enter sends, Shift-Enter adds a line. / for commands; paste images or drop files.";
     this.input.spellcheck = false;
     acceptFiles(this.input);
     this.input.addEventListener("input", () => this.autosize());
@@ -569,6 +570,7 @@ export class ChatView {
 
   private card(iconName: string, verb: string, subject: string, path = ""): { card: HTMLElement; head: HTMLElement; stat: HTMLElement } {
     const card = el("div", "chat-card");
+    card.dataset.kind = iconName;
     const head = el("div", "chat-head");
     const subj = el("span", "chat-subj", subject);
     if (path) { subj.dataset.path = path; subj.classList.add("chat-link"); subj.title = `${path}\nClick to preview · right-click for more`; }
@@ -703,7 +705,7 @@ export class ChatView {
         }
         body.append(el("div", "gap"));
       }
-      this.expandable(card, head, body, lines.length <= 24);
+      this.expandable(card, head, body, false);
     } else if (it.created) {
       stat.innerHTML = `<span class="add">+${it.total ?? it.created.length}</span>`;
       const body = el("div", "chat-diff");
@@ -715,7 +717,8 @@ export class ChatView {
       const body = el("pre", "chat-out", text);
       if (name === "Bash" && !it.err) {
         const tail = text.split("\n").filter((l) => l.trim()).pop() ?? "";
-        stat.textContent = tail.length < 48 ? tail : "";
+        // Only a line that sums up the run (tests, counts, done) earns a place next to the command.
+        stat.textContent = tail.length < 40 && /\b(pass(ed)?|fail(ed|ures?)?|errors?|ok|done|success|saved|wrote|created|\d+ (tests?|files?|rows?|lines?))\b|✓|✗/i.test(tail) ? tail : "";
       }
       this.expandable(card, head, body, it.err && text.length < 1500);
     }

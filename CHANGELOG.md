@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.0
+
+A new look, Aurora: softer and less crowded.
+- Soft teal and violet light behind the window; the sidebar, terminal and preview float as rounded sheets. The terminal sits on its sheet too.
+- Projects moved from the top bar into the sidebar, each with a coloured initial, so long names are no longer cut. Files fold away under Files.
+- The chat reads calmer: Claude's replies in a book face, its steps as quiet lines with a coloured dot (edits show +/− and open on click), your messages in a soft lit bubble, and a round message box.
+- The preview starts with a file card (kind, name, folder) and only Open and •••; Run, Type Path, Reveal in Finder, Whole Window, Close and the view (Rendered / Source / Changes) are in •••. Code uses the Aurora colours, Markdown reads like a document.
+- CSV and TSV open as a table: the header stays on top, numbers are right-aligned with a small bar for their size, identifiers stay text. Edit as Spreadsheet (in •••) opens the editor.
+- Keep Awake and New File left the top bar; both are in ⌘K (New File is still ⌘N). While the Mac is kept awake, a small reminder shows.
+- ⌘K is solid now, so the chat behind it does not show through.
+
 ## 0.17.6
 
 - Edit or take back a message while Claude works. A message you send while Claude is busy now waits in Fawn ("Waiting for Claude to finish") with Edit, Remove and Send now, and goes out by itself when Claude is free. Claude reads such messages only when its turn ends anyway; Send now hands it over at once, and Claude takes it in during its turn (it then shows in the chat as well).

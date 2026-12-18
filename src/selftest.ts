@@ -32,6 +32,7 @@ export async function run(tabs: Tabs) {
   if (dir.includes("ask")) return askProbe(tabs, dir, note, rows, log);
   if (dir.includes("rewind")) return rewindProbe(tabs, dir, note, rows, log);
   if (dir.includes("edit")) return editSuite(tabs, dir, note, rows, log);
+  if (dir.includes("shot")) return shotScene(tabs, dir, note, log);
   try {
     // Permission prompts on, so the test sees a numbered menu as well.
     localStorage.setItem("fawn.yolo.claude", "off");
@@ -413,4 +414,55 @@ async function editSuite(tabs: Tabs, dir: string, note: (w: string, e?: Record<s
   await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
   if (t) { await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(400); await invoke("pty_write", { id: t.ptyId, data: "\x03" }); await sleep(800); }
   void invoke("quit_app");
+}
+
+/**
+ * A realistic scene for screenshots while styling: a Claude chat with tool steps and a file in the
+ * preview. Stays open, and takes simple commands from /tmp/fawn-shot-cmd.txt (one per write):
+ * "chat", "terminal", "open <path>", "palette", "close".
+ */
+async function shotScene(tabs: Tabs, dir: string, note: (w: string, e?: Record<string, unknown>) => void, log: Record<string, unknown>[]) {
+  const { update } = await import("./settings");
+  update({ restoreSession: "always" }); // a reload while styling comes back to the same scene
+  try {
+    let t = tabs.workspaces.length > 1 ? tabs.tabs.find((x) => x.launched === "claude") ?? null : null;
+    if (!t) {
+      const ws = tabs.addWorkspace("ford", dir);
+      tabs.addWorkspace("koc-holding", dir + "/etl", false);
+      tabs.addWorkspace("datahub", dir + "/tests", false);
+      t = await tabs.open(dir, "claude", true, ws, "new");
+      t.name = "Yasal çalışma";
+      await tabs.setView(t, "chat");
+      const el = (await until(() => t!.chat?.el, 5000))!;
+      await until(() => t!.kind === "claude", 30000);
+      (await until(() => [...el.querySelectorAll<HTMLButtonElement>(".chat-ask-opts button")].find((b) => /trust/i.test(b.textContent ?? "")), 20000))?.click();
+      await until(() => !el.querySelector(".chat-ask") && performance.now() - t!.lastOutput > 1500, 30000);
+      const input = el.querySelector<HTMLTextAreaElement>(".chat-input")!;
+      input.value = "In etl/fm_rules.py, weekend days that are also holidays are counted twice in extra_hours. Read the file, fix it so each day counts once, then run: python3 tests/test_fm_rules.py. Reply in Turkish, two short sentences.";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await until(() => !el.querySelector(".chat-user.pending") && performance.now() - t!.lastOutput > 4000 && [...el.querySelectorAll(".chat-md")].length > 0, 120000);
+      tabs.onFileLink(dir + "/etl/fm_rules.py", 0);
+    }
+    note("scene ready");
+  } catch (e) { note("error", { error: String(e) }); }
+  await invoke("selftest_report", { text: JSON.stringify(log, null, 1) });
+  let last = "";
+  for (;;) {
+    await sleep(700);
+    const c = await invoke<{ content?: string }>("read_text", { path: "/tmp/fawn-shot-cmd.txt" }).then((r) => (r.content ?? "").trim()).catch(() => "");
+    if (!c || c === last) continue;
+    last = c;
+    const [cmd, ...rest] = c.replace(/^\d+\s+/, "").split(" ");
+    const t = tabs.active;
+    if (cmd === "chat" && t) await tabs.setView(t, "chat");
+    if (cmd === "terminal" && t) await tabs.setView(t, "terminal");
+    if (cmd === "open") tabs.onFileLink(rest.join(" "), 0);
+    if (cmd === "palette") window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true }));
+    if (cmd === "close") (await import("./palette")).close();
+    // "key , meta" / "key l meta shift": a shortcut, as if typed
+    if (cmd === "key") {
+      const [k, ...mods] = rest;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: /^[a-z]$/i.test(k) ? "Key" + k.toUpperCase() : k === "," ? "Comma" : k, metaKey: mods.includes("meta"), shiftKey: mods.includes("shift"), bubbles: true }));
+    }
+  }
 }

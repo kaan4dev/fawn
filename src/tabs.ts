@@ -151,11 +151,12 @@ interface SavedTab { cwd: string; launched: Kind | null; previewPath?: string | 
 interface Saved { active: number; ws: { name: string; root: string; active: number; tabs: SavedTab[]; expanded?: string[]; commands?: string[]; connections?: Connection[]; open?: string[] }[] }
 
 const THEME = {
-  background: "#17181b",
-  foreground: "#e7e5e1",
-  cursor: "#e7e5e1",
-  cursorAccent: "#17181b",
-  selectionBackground: "#4a5170",
+  // Transparent: the terminal sits on its sheet like everything else (Aurora).
+  background: "#00000000",
+  foreground: "#e3e7f0",
+  cursor: "#7fe0c4",
+  cursorAccent: "#141827",
+  selectionBackground: "#3a4a78",
   black: "#2b2c31", brightBlack: "#6d6b67",
   red: "#e8776f", brightRed: "#f2958d",
   green: "#a9c98a", brightGreen: "#c0daa5",
@@ -488,6 +489,7 @@ export class Tabs {
       cursorWidth: 2,
       scrollback: settings.scrollback,
       allowProposedApi: true,
+      allowTransparency: true,
       macOptionIsMeta: false, // Turkish layout needs ⌥ for @, [, ], {, }, |
       macOptionClickForcesSelection: true,
       theme: THEME,

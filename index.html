@@ -12,6 +12,10 @@
       <aside id="sidebar">
         <div id="side-splitter" role="separator" aria-label="Resize sidebar"></div>
         <div class="titlebar" data-tauri-drag-region><div class="brand"><svg viewBox="285 225 495 560" aria-hidden="true"><g fill="#d39c63"><path d="M400 560C400 500 460 470 560 470C660 470 720 490 735 540C750 590 720 630 650 640L450 640C410 635 400 600 400 560Z"/><path d="M728 520C750 500 770 500 772 515C770 530 752 540 735 545Z"/><path d="M400 575C380 520 370 460 380 400L440 395C445 450 460 500 470 520Z"/><path d="M360 388C345 348 372 318 412 318C450 318 465 350 458 380C452 408 430 424 400 428C370 432 335 437 312 431C295 426 293 408 308 399C325 390 345 392 360 388Z"/><path d="M420 330C435 280 470 255 505 255C500 290 475 325 438 342Z"/><path d="M392 326C385 280 400 245 425 232C435 265 425 305 408 334Z"/><path d="M452 620L470 620L462 760C461 772 443 772 444 760Z"/><path d="M500 625L520 625L516 770C515 782 497 782 497 770Z"/><path d="M640 615L662 615L672 765C673 777 655 778 653 766Z"/><path d="M690 600L712 605L728 755C730 767 712 769 709 757Z"/></g><g fill="#f4ead9" opacity=".9"><circle cx="520" cy="515" r="13"/><circle cx="575" cy="500" r="12"/><circle cx="630" cy="508" r="12"/><circle cx="680" cy="528" r="11"/><circle cx="548" cy="555" r="10"/><circle cx="605" cy="548" r="10"/></g><circle cx="402" cy="368" r="11" fill="#1c1512"/></svg><span>Fawn</span></div></div>
+        <div id="projects">
+          <div id="tabstrip" role="tablist" aria-label="Projects"></div>
+          <button id="btn-newtab" class="add-project" title="Add project folder"><i data-icon="plus"></i><span>Add project</span></button>
+        </div>
         <header id="proj-head">
           <button id="proj-name" title="Project overview"></button>
           <div id="proj-sub"><button id="proj-path" title="Show in Finder"></button><span id="proj-branch" title="Git branch"></span></div>
@@ -33,7 +37,7 @@
         <button id="git-row" class="git-row hidden" title="Review, commit and push (⌘⇧G)"><i data-icon="repo"></i><span></span></button>
         <div id="commands" aria-label="Saved commands"></div>
         <div id="files-bar">
-          <span>Files</span>
+          <button id="files-toggle" class="side-label" title="Show or hide the project's files"><span>Files</span><i data-icon="chevron"></i></button>
           <button id="btn-hidden" class="tool" title="Show hidden files"><i data-icon="eye"></i></button>
           <button id="btn-collapse" class="tool" title="Expand or collapse folders"><i data-icon="collapse"></i></button>
         </div>
@@ -49,8 +53,6 @@
           <button id="search-close" class="tool" title="Close (Esc)"><i data-icon="close"></i></button>
         </div>
         <div id="tabbar" data-tauri-drag-region>
-          <div id="tabstrip" role="tablist" aria-label="Projects"></div>
-          <button id="btn-newtab" class="tool" title="Add project folder"><i data-icon="plus"></i></button>
           <span class="bar-gap" data-tauri-drag-region></span>
           <div id="view-seg" class="seg hidden" role="group" aria-label="Claude view"><button data-view="chat" title="Show Claude as a chat">Chat</button><button data-view="terminal" title="Show Claude's terminal">Terminal</button></div>
           <button id="btn-awake" class="repo" title="Keep the Mac awake for a while so agents keep working; the screen can still turn off and lock"><i data-icon="awake"></i><span></span></button>
@@ -64,7 +66,8 @@
         <div class="titlebar" data-tauri-drag-region></div>
         <div id="pv-tabs" role="tablist" aria-label="Open in the preview" data-tauri-drag-region></div>
         <div id="preview-bar" data-tauri-drag-region>
-          <span id="preview-name"></span>
+          <span id="pv-tile"></span>
+          <span class="pv-names"><span id="preview-name"></span><span id="pv-meta"></span></span>
           <div id="pv-mode" class="seg hidden" role="group" aria-label="Markdown view">
             <button data-mode="rendered" class="on">Rendered</button>
             <button data-mode="source">Source</button>
@@ -75,6 +78,7 @@
           <button id="pv-open" class="tool" title="Open in default app"><i data-icon="open"></i></button>
           <button id="pv-wide" class="tool" title="Use the whole window (⌘⇧M)"><i data-icon="expand"></i></button>
           <button id="pv-close" class="tool" title="Close preview (Esc)"><i data-icon="close"></i></button>
+          <button id="pv-more" class="tool" title="More: run, type path, Finder, whole window, close">•••</button>
         </div>
         <div id="preview-body"></div>
       </aside>

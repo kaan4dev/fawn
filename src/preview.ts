@@ -19,9 +19,9 @@ import { settings, onSettings } from "./settings";
  * nothing louder than the text itself, strings (and docstrings) quiet, comments receding.
  */
 const C = {
-  text: "#e3e0db", dim: "#8e8c88", faint: "#686662",
-  violet: "#b9a6dc", blue: "#8eaae6", cyan: "#86c3bf", sand: "#cdbf9f",
-  orange: "#e2a27c", rose: "#e08b84", gold: "#e3c27f",
+  text: "#dfe4f0", dim: "#8a91a8", faint: "#646b85",
+  violet: "#c3a2ff", blue: "#82c3ff", cyan: "#7fe0c4", sand: "#a6e3bd",
+  orange: "#ffcf8a", rose: "#f2a3bd", gold: "#ffd58f",
 };
 const highlight = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword, t.modifier], color: C.violet },
@@ -49,19 +49,19 @@ const highlight = HighlightStyle.define([
 ]);
 
 const NOTES_THEME = EditorView.theme({
-  ".cm-content": { padding: "16px 0 40px", caretColor: "#e3e0db", fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", fontSize: "13px", lineHeight: "1.6" },
+  ".cm-content": { padding: "16px 0 40px", caretColor: "#7fe0c4", fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", fontSize: "13px", lineHeight: "1.6" },
   ".cm-line": { padding: "0 20px" },
-  ".cm-cursor": { borderLeftColor: "#e3e0db" },
+  ".cm-cursor": { borderLeftColor: "#7fe0c4" },
 });
 
 const PANEL_THEME = EditorView.theme({
   "&": { color: C.text, backgroundColor: "transparent", height: "100%" },
   ".cm-scroller": { fontFamily: '"SF Mono", ui-monospace, Menlo, monospace', lineHeight: "1.65", letterSpacing: "-0.01em", fontSize: "var(--preview-font, 12px)" },
-  ".cm-content": { padding: "12px 0 32px", caretColor: "#e3e0db" },
-  ".cm-cursor": { borderLeftColor: "#e3e0db", borderLeftWidth: "2px" },
+  ".cm-content": { padding: "12px 0 32px", caretColor: "#7fe0c4" },
+  ".cm-cursor": { borderLeftColor: "#7fe0c4", borderLeftWidth: "2px" },
   ".cm-matchingBracket": { backgroundColor: "rgba(142, 170, 230, 0.25)", outline: "none" },
   ".cm-line": { padding: "0 20px 0 6px" },
-  ".cm-gutters": { backgroundColor: "transparent", color: "#4f4e4b", border: "none", paddingLeft: "10px" },
+  ".cm-gutters": { backgroundColor: "transparent", color: "rgba(170, 180, 210, 0.30)", border: "none", paddingLeft: "10px" },
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "28px", fontSize: "11px", paddingRight: "6px" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": { backgroundColor: "rgba(142, 170, 230, 0.22) !important" },
   ".cm-selectionMatch": { backgroundColor: "rgba(227, 194, 127, 0.14)" },
@@ -93,7 +93,23 @@ const VIDEO = /\.(mp4|mov|m4v|webm)$/i;
 const AUDIO = /\.(mp3|wav|m4a|aac|flac|ogg|oga|opus|aiff?|caf)$/i;
 const PDF = /\.pdf$/i;
 const MD = /\.(md|markdown|mdx)$/i;
+const CSV = /\.(csv|tsv)$/i;
 
+
+/** The file card above the preview: a tile with the file's kind, and the folder it is in. */
+const KIND_HUE: Record<string, number> = { py: 215, md: 170, mdx: 170, txt: 200, csv: 145, tsv: 145, xlsx: 145, xls: 145, pdf: 350, json: 40, sql: 265, ts: 50, js: 50, rs: 20, sh: 120, twb: 230, docx: 220, png: 300, jpg: 300 };
+export function fileHead(path: string | null, label?: string) {
+  const tile = document.getElementById("pv-tile"), meta = document.getElementById("pv-meta");
+  if (!tile || !meta) return;
+  if (!path) { tile.textContent = ""; meta.textContent = label ?? ""; return; }
+  const name = path.split("/").pop() ?? path;
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  tile.textContent = (ext || "file").slice(0, 4).toUpperCase();
+  tile.style.setProperty("--hue", String(KIND_HUE[ext] ?? 225));
+  const dirs = path.split("/").slice(0, -1).filter(Boolean);
+  meta.textContent = dirs.slice(-2).join(" / ");
+  meta.title = path;
+}
 
 /** Keep a version in the file history (history.rs); never in the way of saving. */
 const snap = (path: string, source: string) => invoke("history_snapshot", { path, source }).catch(() => false);
@@ -199,6 +215,7 @@ export class Preview {
     this.nameEl.classList.remove("none");
     this.actionBtns.forEach((b) => b.classList.toggle("hidden", !actions));
     this.modeSeg.classList.add("hidden");
+    fileHead(actions ? this.path : null);
     this.onHead(actions ? this.path : null);
   }
   /** The title bar now shows `path` (null: not a file). The app shows or hides its Run button. */
@@ -464,12 +481,13 @@ export class Preview {
     // A draft remembers which version of the file it was based on, so a newer one is noticed.
     if (draft?.stamp) { this.stampPath = path; this.stamp = draft.stamp; } else void this.takeStamp(path);
     this.nameEl.textContent = name;
+    fileHead(path);
     this.nameEl.title = path;
     this.nameEl.classList.remove("none");
     this.actionBtns.forEach((b) => b.classList.remove("hidden"));
     this.onHead(path);
     // Segments: File (or Rendered/Source for Markdown) and Changes when git sees an edit.
-    const segs: [string, string][] = MD.test(name) ? [["default", "Rendered"], ["source", "Source"]] : [["default", "File"]];
+    const segs: [string, string][] = MD.test(name) ? [["default", "Rendered"], ["source", "Source"]] : CSV.test(name) ? [["default", "Table"], ["source", "Spreadsheet"]] : [["default", "File"]];
     if (changed) segs.push(["changes", "Changes"]);
     this.modeSeg.replaceChildren(...segs.map(([m, label]) => {
       const b = document.createElement("button");
@@ -489,6 +507,19 @@ export class Preview {
       return this.code(diff, "x.diff", my, 0, false);
     }
 
+    // CSV reads as a table; Spreadsheet (in •••) opens the editor.
+    if (CSV.test(name) && this.mode === "default") {
+      const data = await invoke<FileContent>("read_text", { path }).catch(() => null);
+      if (my !== this.token) return;
+      this.reset();
+      if (!data || data.kind === "binary") return this.msg("This file could not be read as text.");
+      const { renderTable } = await import("./tableview");
+      if (my !== this.token) return;
+      const { rows, cols } = renderTable(this.body, data.content, /\.tsv$/i.test(name));
+      const meta = document.getElementById("pv-meta");
+      if (meta) meta.textContent += ` · ${rows} row${rows === 1 ? "" : "s"}, ${cols} column${cols === 1 ? "" : "s"}`;
+      return;
+    }
     if (SHEET.test(name) || DOC.test(name)) {
       this.reset();
       const office = await import("./office");

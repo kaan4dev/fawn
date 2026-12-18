@@ -115,7 +115,14 @@ function render() {
   renderTerminals();
 }
 
-// ---------- top: projects ----------
+// ---------- left: projects ----------
+/** A steady colour per project name, for its initial. */
+function projectHue(name: string): number {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)!) % 360;
+  return h;
+}
+
 function renderProjects() {
   const sig = tabs.workspaces.map((w) => [w.id, w.name, w === tabs.activeWs, tabs.wsStatus(w), tabs.wsStatusTab(w)?.asking ?? ""].join(":")).join("|");
   if (sig === lastProjSig) return;
@@ -131,7 +138,10 @@ function projectTab(w: Workspace, i: number): HTMLElement {
   el.setAttribute("aria-selected", String(current));
   const now = current ? "" : statusLine(tabs.wsStatusTab(w));
   el.title = (now ? now + "\n\n" : "") + pretty(w.root) + (i < 9 ? `\n⌘${i + 1}` : "") + "\nDouble-click to rename, right-click for more";
-  el.innerHTML = `${signal(current ? "" : tabs.wsStatus(w))}<span class="tname"></span><button class="x" title="Close project">${icon("close", 12)}</button>`;
+  el.innerHTML = `<span class="pav"></span><span class="tname"></span>${signal(current ? "" : tabs.wsStatus(w))}<button class="x" title="Close project">${icon("close", 12)}</button>`;
+  const av = el.querySelector<HTMLElement>(".pav")!;
+  av.textContent = (w.name.trim()[0] ?? "?").toLocaleUpperCase("tr");
+  av.style.setProperty("--hue", String(projectHue(w.name)));
   const name = el.querySelector<HTMLElement>(".tname")!;
   name.textContent = w.name;
 
@@ -160,7 +170,7 @@ function projectTab(w: Workspace, i: number): HTMLElement {
       { text: "Close Project", action: () => closeProject(w) },
     ]);
   };
-  el.onpointerdown = (e) => startDrag(e, el, "x", "#tabstrip .tab", (from, to, after) => {
+  el.onpointerdown = (e) => startDrag(e, el, "y", "#tabstrip .tab", (from, to, after) => {
     tabs.moveWs(tabs.workspaces[from], tabs.workspaces[to], after);
   });
   return el;
@@ -751,6 +761,11 @@ for (const kind of ["claude", "codex"] as const) {
 $("btn-term").onclick = () => tabs.open();
 $("btn-notes").onclick = openNotes;
 $("btn-newfile").onclick = scratchFile;
+// Files folds away; remembered.
+const filesFolded = () => localStorage.getItem("fawn.filesFolded") === "1";
+const applyFilesFold = () => document.getElementById("sidebar")!.classList.toggle("files-folded", filesFolded());
+applyFilesFold();
+$("files-toggle").onclick = () => { localStorage.setItem("fawn.filesFolded", filesFolded() ? "0" : "1"); applyFilesFold(); };
 $("btn-queue").onclick = () => panels.queue();
 $("btn-todos").onclick = () => panels.todos();
 $("git-row").onclick = () => panels.review();
@@ -831,6 +846,20 @@ async function convertFile(p: string, to: string) {
 $("pv-run").onclick = () => void runPreviewFile();
 $("pv-insert").onclick = () => preview.path && tabs.insert(quotePath(preview.path) + " ");
 $("pv-reveal").onclick = () => preview.path && invoke("reveal_in_finder", { path: preview.path });
+// ••• : everything the preview bar used to show as icons, plus the view (Rendered, Source, Changes).
+$("pv-more").onclick = () => {
+  const shown = (id: string) => !$(id).classList.contains("hidden");
+  const modes = [...$("pv-mode").querySelectorAll<HTMLButtonElement>("button[data-mode]")];
+  popup([
+    ...(!$("pv-mode").classList.contains("hidden") ? [...modes.map((b) => ({ text: b.textContent === "Spreadsheet" ? "Edit as Spreadsheet" : `View: ${b.textContent}`, checked: b.classList.contains("on"), action: () => b.click() })), null] : []),
+    ...(shown("pv-run") ? [{ text: "Run This File (⌘R)", action: () => $("pv-run").click() }] : []),
+    ...(shown("pv-insert") ? [{ text: "Type Path in Terminal", action: () => $("pv-insert").click() }] : []),
+    ...(shown("pv-reveal") ? [{ text: "Reveal in Finder", action: () => $("pv-reveal").click() }] : []),
+    { text: "Use the Whole Window (⌘⇧M)", action: () => $("pv-wide").click() },
+    null,
+    { text: "Close Preview (Esc)", action: () => $("pv-close").click() },
+  ]);
+};
 $("pv-open").onclick = () => { if (preview.path) void openExternal(preview.path); };
 $("pv-close").onclick = closePreview;
 function toggleWide(force?: boolean) {
@@ -1257,7 +1286,7 @@ function commands(): Cmd[] {
     { label: "Query Data…", when: () => settings.dataPanel, run: () => panels.data() },
     { label: "Add Existing Folder as Project…", run: () => void addProject() },
     { label: "New Project…", run: () => panels.newProject() },
-    { label: "Rename Project…", run: () => { const el = document.getElementById("proj-name"); if (el) inlineEdit(el, (v) => tabs.renameWs(ws, v)); } },
+    { label: "Rename Project…", run: () => { const el = document.querySelector<HTMLElement>("#tabstrip .tab.active .tname"); if (el) inlineEdit(el, (v) => tabs.renameWs(ws, v)); } },
     { label: "Reveal Project in Finder", run: () => invoke("reveal_in_finder", { path: ws.root }) },
     { label: "Close Project", run: () => void closeProject(ws) },
     ...tabs.workspaces.map((w, i) => ({ label: `Switch to ${w.name}`, keys: i < 9 ? `⌘${i + 1}` : undefined, when: () => w !== ws, run: () => tabs.switchWs(w) })),

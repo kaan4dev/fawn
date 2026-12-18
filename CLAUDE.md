@@ -27,7 +27,7 @@ Fawn should stay small and use little memory.
 ## 4. Interface
 
 - All UI text is English, sentence case, plain verbs. Errors say what happened and what to do.
-- Visual language: macOS native, graphite neutrals, two status colours and nothing else decorative: `--signal` (amber) only means "an agent is waiting for you" (a question or a permission prompt), `--done` (quiet green) only means "an agent finished and you have not looked yet". No emoji, no all-caps labels.
+- Visual language: Aurora. A night base with soft teal and violet light behind it; the sidebar, terminal and preview are rounded, slightly see-through sheets separated by space, not lines. Fewer controls on screen: rarely used actions live in ⌘K or a ••• menu. Status colours keep their meaning: `--signal` (amber) only means "an agent is waiting for you", `--done` (quiet green) only means "an agent finished and you have not looked yet". Teal/violet is the brand light (send button, your messages, focus), never a status. No emoji, no all-caps labels.
 
 ## 5. Security
 

@@ -1016,3 +1016,182 @@ table.sheet td .cell-input { width: 100%; border: 0; outline: none; background: 
 .chat-edit:hover { color: var(--text); background: var(--select); }
 .chat-user.pending .chat-edit { display: none; }
 .rewound { opacity: 0.35; }
+
+/* =====================================================================
+   Aurora: soft ambient light behind floating, rounded sheets.
+   Colours: night base, teal and violet light; amber still means "waiting for you".
+   ===================================================================== */
+:root {
+  --ink: #141827;          /* sheet surface: terminal, chat, editor */
+  --panel: #141827;
+  --raise: #232a40;
+  --text: #e3e7f0;
+  --muted: #a2a9bd;
+  --faint: #6a718a;
+  --hair: rgba(190, 205, 255, 0.07);
+  --select: rgba(255, 255, 255, 0.07);
+  --focus: #8fd8c6;
+  --teal: #7fe0c4;
+  --violet: #8d6cf0;
+  --sheet: rgba(20, 24, 39, 0.78);
+  --sheet-r: 16px;
+}
+html { background: #0d0f17; }
+body {
+  background:
+    radial-gradient(60% 55% at 6% 0%, rgba(31, 143, 122, 0.40), transparent 70%),
+    radial-gradient(55% 60% at 100% 100%, rgba(91, 63, 168, 0.40), transparent 70%),
+    radial-gradient(40% 40% at 55% 45%, rgba(27, 79, 143, 0.20), transparent 70%),
+    #0d0f17;
+}
+#app { gap: 8px; padding: 8px; }
+#sidebar, #terminals, #panel {
+  border-radius: var(--sheet-r); overflow: hidden;
+  background: var(--sheet);
+  -webkit-backdrop-filter: blur(28px) saturate(140%); backdrop-filter: blur(28px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 28px rgba(0, 0, 0, 0.28);
+}
+#sidebar { background: rgba(17, 20, 33, 0.66); }
+#splitter, #side-splitter { background: transparent !important; }
+#app.no-preview { grid-template-columns: var(--side-w) 1fr 0 0; column-gap: 8px; }
+
+/* sidebar: projects, then this project's terminals, then files (foldable) */
+#sidebar .titlebar { height: 38px; }
+#projects { padding: 0 10px 6px; display: flex; flex-direction: column; gap: 2px; flex: none; }
+#tabstrip { flex-direction: column; gap: 2px; overflow-y: auto; max-height: 34vh; }
+#tabstrip .tab {
+  flex: none; min-width: 0; height: 32px; padding: 0 8px; gap: 10px;
+  border-radius: 10px; color: var(--muted); font-weight: 500;
+}
+#tabstrip .tab .tname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tabstrip .tab.active { background: var(--select); color: var(--text); box-shadow: none; }
+#tabstrip .tab.drop-before { box-shadow: inset 0 2px 0 var(--focus); }
+#tabstrip .tab.drop-after { box-shadow: inset 0 -2px 0 var(--focus); }
+.pav {
+  width: 22px; height: 22px; border-radius: 7px; flex: none; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, hsl(var(--hue, 170) 55% 52%), hsl(calc(var(--hue, 170) + 35) 50% 40%));
+}
+.add-project { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 8px; border-radius: 9px; color: var(--faint); font-size: 12.5px; }
+.add-project .ic { width: 22px; }
+.add-project:hover { color: var(--text); background: var(--select); }
+#proj-head { display: none; }
+#launchers { padding: 6px 10px 10px; }
+.launch { height: 30px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); box-shadow: none; }
+.launch.on { background: rgba(127, 224, 196, 0.12); color: var(--text); }
+#terms { padding: 0 10px 8px; }
+.term-row { padding: 8px 10px; border-radius: 11px; }
+.term-row.active { background: var(--select); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03); }
+.term-row > .ic { color: var(--teal); opacity: 0.8; }
+#files-bar { padding-top: 6px; }
+.side-label { display: flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 500; color: var(--faint); padding: 2px 0; }
+.side-label:hover { color: var(--muted); }
+.side-label .ic { width: 12px; height: 12px; transform: rotate(90deg); transition: transform 0.15s; }
+#sidebar.files-folded .side-label .ic { transform: none; }
+#sidebar.files-folded #files, #sidebar.files-folded #btn-hidden, #sidebar.files-folded #btn-collapse { display: none; }
+.sig.asking { box-shadow: 0 0 10px rgba(245, 185, 74, 0.6); }
+
+/* the bar above the terminal: only Chat | Terminal, and Keep Awake while it is on */
+#btn-newfile { display: none !important; }
+#btn-awake:not(.on) { display: none !important; }
+#btn-awake.on { border-radius: 999px; padding: 0 10px; background: rgba(245, 185, 74, 0.10); color: var(--signal); }
+#view-seg { background: rgba(0, 0, 0, 0.22); box-shadow: none; border-radius: 10px; padding: 3px; }
+#view-seg button { border-radius: 8px; height: 22px; padding: 0 12px; }
+#view-seg button.on { background: rgba(255, 255, 255, 0.10); }
+
+/* chat: Claude speaks as text, its steps as quiet lines, you in a soft lit bubble */
+.chat { background: transparent; }
+.chat-feed, .chat-live { max-width: 680px; gap: 14px; }
+.chat-scroll { padding: 22px 32px 8px; }
+.chat-user {
+  background: linear-gradient(135deg, rgba(80, 200, 175, 0.24), rgba(120, 95, 220, 0.24));
+  border-radius: 22px 22px 8px 22px; padding: 11px 17px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  color: #f1f4fb;
+}
+.chat-md { font: 15px/1.72 "New York", ui-serif, Georgia, serif; color: #e2e6f0; }
+.chat-md code, .chat-md pre { font-family: var(--mono); }
+.chat-md pre { background: rgba(6, 8, 16, 0.38); box-shadow: none; border-radius: 12px; }
+.chat-md h1, .chat-md h2, .chat-md h3 { font-family: "New York", ui-serif, serif; }
+.chat-md table { font-family: var(--sans); }
+.chat-card { background: transparent; box-shadow: none; border-radius: 12px; overflow: visible; }
+.chat-head { padding: 3px 2px; gap: 9px; font-size: 13px; }
+.chat-card.can-open > .chat-head:hover { background: transparent; }
+.chat-card.can-open > .chat-head:hover .chat-verb { color: var(--text); }
+.chat-head > svg { display: none; }
+.chat-head::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dot, #6f86c9); box-shadow: 0 0 8px color-mix(in srgb, var(--dot, #6f86c9) 60%, transparent); }
+.chat-card[data-kind="file"], .chat-card[data-kind="newfile"] { --dot: #e0a85a; }
+.chat-card[data-kind="terminal"] { --dot: #a48cf5; }
+.chat-card[data-kind="todo"] { --dot: #7fe0c4; }
+.chat-card[data-kind="open"] { --dot: #6fb6f0; }
+.chat-card[data-kind="queue"] { --dot: #f08ab4; }
+.chat-card[data-kind="notes"] { --dot: var(--signal); }
+.chat-group { --dot: #5f9fe0; }
+.chat-verb { color: var(--muted); }
+.chat-subj { font: 500 13px var(--sans); color: var(--text); }
+.chat-subj.mono { font: 12.5px var(--mono); color: #cfd6e8; }
+.chat-stat { margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); font: 11.5px var(--sans); }
+.chat-stat:empty { display: none; }
+.chat-reveal { margin-left: auto; }
+.chat-body { border-top: 0; margin: 6px 0 2px 16px; border-radius: 12px; background: rgba(6, 8, 16, 0.38); overflow: hidden; }
+.chat-diff > div.p { background: rgba(110, 220, 170, 0.12); color: #cff5e2; }
+.chat-diff > div.m { background: rgba(255, 140, 140, 0.10); color: #ffd5d5; }
+.chat-row { padding-left: 14px; }
+.chat-todos { padding: 8px 12px; }
+.chat-end, .chat-note { color: var(--faint); }
+.chat-ask { border-radius: 14px; background: rgba(245, 185, 74, 0.07); box-shadow: inset 0 0 0 1px rgba(245, 185, 74, 0.30); }
+.chat-ask-opts button { border-radius: 9px; }
+.chat-working { color: var(--faint); }
+.chat-composer {
+  position: relative; display: flex; align-items: flex-end; gap: 8px;
+  width: min(680px, calc(100% - 64px)); margin: 18px auto 18px; padding: 8px 8px 8px 20px; border-radius: 26px;
+  background: rgba(30, 35, 54, 0.86);
+  box-shadow: 0 0 0 1px rgba(127, 224, 196, 0.16), 0 12px 40px rgba(0, 0, 0, 0.45), 0 0 40px rgba(127, 224, 196, 0.06);
+}
+.chat-input { flex: 1; padding: 8px 0; min-height: 22px; font-size: 14px; }
+.chat-bar { flex: none; gap: 6px; }
+.chat-state { position: absolute; left: 22px; top: -21px; margin: 0; }
+.chat-stop { border-radius: 999px; height: 34px; padding: 0 12px; }
+.chat-send { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, var(--teal), var(--violet)); color: #0d1020; box-shadow: 0 0 18px rgba(127, 224, 196, 0.30); }
+.chat-send:hover { color: #000; filter: brightness(1.08); }
+.chat-user-wrap .chat-pending-note button { border-radius: 999px; }
+
+/* preview: a file card on top, the content below, actions in Open and ••• */
+#pv-tabs { padding: 10px 12px 0; gap: 6px; }
+#pv-tabs .pvtab, #pv-tabs > * { border-radius: 999px !important; }
+#preview-bar { height: auto; margin: 10px 12px 8px; padding: 10px 10px 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.035); gap: 12px; }
+#pv-tile { width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center; font: 700 10px var(--sans); color: #fff; background: linear-gradient(135deg, hsl(var(--hue, 210) 60% 55%), hsl(calc(var(--hue, 210) + 40) 55% 45%)); }
+#pv-tile:empty { display: none; }
+.pv-names { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+#preview-name { font-size: 14px; font-weight: 600; }
+#pv-meta { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pv-run, #pv-insert, #pv-reveal, #pv-wide, #pv-close, #pv-mode { display: none !important; }
+#pv-open, #pv-more { width: auto; height: 28px; padding: 0 11px; border-radius: 9px; background: rgba(255, 255, 255, 0.06); color: var(--text); font-size: 12px; }
+#pv-open .ic { display: none; }
+#pv-open::after { content: "Open"; }
+#preview-body { border-top: 0; margin: 0 12px 12px; border-radius: 14px; background: rgba(6, 8, 16, 0.32); }
+#preview-body .md { max-width: 68ch; padding: 20px 24px 32px; font-size: 13.5px; line-height: 1.75; color: #cfd5e6; }
+#preview-body .md h1, #preview-body .md h2 { font-family: "New York", ui-serif, serif; color: var(--text); }
+#preview-body .md code { background: rgba(127, 224, 196, 0.10); color: #bff0e2; border-radius: 6px; }
+.pdfv { background: transparent; }
+#commands { padding: 0 10px; }
+#commands .add, #commands > button:last-child:not(:only-child) { opacity: 0; transition: opacity 0.15s; }
+#sidebar:hover #commands .add, #sidebar:hover #commands > button:last-child { opacity: 1; }
+#files-bar { border-top: 0 !important; box-shadow: none !important; margin-top: 4px; }
+/* CSV as a table (tableview.ts) */
+.tview { flex: 1; min-height: 0; overflow: auto; font-size: 12.5px; }
+.tview table { border-collapse: collapse; width: 100%; }
+.tview th { position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600; font-size: 11.5px; color: var(--muted); padding: 9px 12px; background: rgba(28, 33, 52, 0.96); white-space: nowrap; }
+.tview td { padding: 7px 12px; color: #d6dbea; border-top: 1px solid rgba(255, 255, 255, 0.04); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+.tview tr:nth-child(even) td { background: rgba(255, 255, 255, 0.015); }
+.tview tr:hover td { background: rgba(127, 224, 196, 0.05); }
+.tview .num { text-align: right; font-feature-settings: "tnum"; }
+.tview td.num i { display: inline-block; height: 5px; border-radius: 3px; margin-left: 8px; vertical-align: middle; background: linear-gradient(90deg, var(--teal), var(--violet)); opacity: 0.85; }
+.tview-more { padding: 10px 12px; font-size: 12px; color: var(--faint); }
+/* ⌘K: solid, so the chat behind does not show through */
+#palette { background: rgba(24, 28, 44, 0.98); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); border-radius: 16px; box-shadow: 0 0 0 1px rgba(127, 224, 196, 0.12), 0 24px 70px rgba(0, 0, 0, 0.6); }
+#palette li { border-radius: 9px; }
+#palette li.sel { background: rgba(127, 224, 196, 0.12); }
+/* saved commands: the add row only while pointing at the sidebar */
+#sidebar #commands .cmd.add { opacity: 0; transition: opacity 0.15s; }
+#sidebar:hover #commands .cmd.add { opacity: 1; }
+.tview { width: 100%; }
